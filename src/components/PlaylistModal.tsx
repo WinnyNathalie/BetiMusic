@@ -1,0 +1,276 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import {
+  JACKET_THEMES,
+  type CustomPlaylist,
+  type DriveTrack,
+  type JacketThemeKey,
+} from "@/types/music";
+
+interface PlaylistEditorModalProps {
+  open: boolean;
+  editingPlaylist: CustomPlaylist | null;
+  onClose: () => void;
+  onSave: (name: string, theme: JacketThemeKey, existingId?: string) => void;
+  onDelete?: (id: string) => void;
+}
+
+export function PlaylistEditorModal({
+  open,
+  editingPlaylist,
+  onClose,
+  onSave,
+  onDelete,
+}: PlaylistEditorModalProps) {
+  const [name, setName] = useState("");
+  const [theme, setTheme] = useState<JacketThemeKey>("dune");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (open) {
+      setName(editingPlaylist ? editingPlaylist.name : "");
+      setTheme(editingPlaylist ? editingPlaylist.theme : "dune");
+      setError("");
+    }
+  }, [open, editingPlaylist]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setError("Enter a playlist name.");
+      return;
+    }
+    onSave(trimmed, theme, editingPlaylist?.id);
+    onClose();
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="playlist-modal-title"
+      className="fixed inset-0 z-50 bg-[#050A12]/65 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div className="modal-glass rounded-2xl p-6 w-full max-w-sm">
+        <div className="flex items-center justify-between pb-3 border-b border-[var(--hairline)]">
+          <h2
+            id="playlist-modal-title"
+            className="heading-tight text-lg font-bold text-[var(--text-primary)]"
+          >
+            {editingPlaylist ? "Edit Playlist" : "New Playlist"}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="min-h-[36px] min-w-[36px] rounded-lg text-sm font-bold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+          >
+            &times;
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          <div>
+            <label
+              htmlFor="playlist-name-input"
+              className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5"
+            >
+              Playlist Name
+            </label>
+            <input
+              id="playlist-name-input"
+              type="text"
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setError("");
+              }}
+              placeholder="e.g. Night Drive"
+              autoFocus
+              className="w-full min-h-[44px] px-3.5 rounded-xl subtle-btn text-sm"
+            />
+            {error && (
+              <p className="text-xs font-semibold text-[#E07A85] mt-1.5">
+                {error}
+              </p>
+            )}
+          </div>
+
+          <div>
+            <span className="block text-xs font-semibold text-[var(--text-secondary)] mb-2">
+              Jacket Color
+            </span>
+            <div className="grid grid-cols-5 gap-2">
+              {(Object.keys(JACKET_THEMES) as JacketThemeKey[]).map((key) => {
+                const spec = JACKET_THEMES[key];
+                const selected = theme === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setTheme(key)}
+                    aria-label={spec.label}
+                    aria-pressed={selected}
+                    style={{ background: spec.bg }}
+                    className={`min-h-[44px] rounded-xl border-2 transition-transform ${
+                      selected
+                        ? "border-[#F2EFE9] scale-105"
+                        : "border-transparent opacity-80 hover:opacity-100"
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="pt-2 flex items-center justify-between gap-2">
+            {editingPlaylist && onDelete ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onDelete(editingPlaylist.id);
+                  onClose();
+                }}
+                className="min-h-[44px] px-3.5 rounded-xl text-xs font-bold text-[#E07A85] hover:bg-white/5"
+              >
+                Delete
+              </button>
+            ) : (
+              <span />
+            )}
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[44px] px-4 rounded-xl subtle-btn text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                style={{
+                  backgroundColor: "var(--nav-active-bg)",
+                  color: "var(--nav-active-text)",
+                }}
+                className="min-h-[44px] px-5 rounded-xl text-xs font-bold hover:opacity-90"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+interface AssignTrackModalProps {
+  track: DriveTrack | null;
+  playlists: CustomPlaylist[];
+  onClose: () => void;
+  onToggleTrackInPlaylist: (playlistId: string, trackId: string) => void;
+  onCreateNew: () => void;
+}
+
+export function AssignTrackModal({
+  track,
+  playlists,
+  onClose,
+  onToggleTrackInPlaylist,
+  onCreateNew,
+}: AssignTrackModalProps) {
+  useEffect(() => {
+    if (!track) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [track, onClose]);
+
+  if (!track) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="assign-modal-title"
+      className="fixed inset-0 z-50 bg-[#050A12]/65 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div className="modal-glass rounded-2xl p-5 w-full max-w-xs">
+        <div className="flex items-center justify-between pb-3 border-b border-[var(--hairline)]">
+          <h2
+            id="assign-modal-title"
+            className="heading-tight text-base font-bold text-[var(--text-primary)] truncate pr-2"
+          >
+            {track.title}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="min-h-[36px] min-w-[36px] rounded-lg text-sm font-bold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+          >
+            &times;
+          </button>
+        </div>
+
+        <div className="mt-3 space-y-1.5 max-h-60 overflow-y-auto">
+          {playlists.length === 0 ? (
+            <p className="text-xs text-[var(--text-secondary)] py-3">
+              No custom playlists yet.
+            </p>
+          ) : (
+            playlists.map((pl) => {
+              const included = pl.trackIds.includes(track.id);
+              return (
+                <button
+                  key={pl.id}
+                  type="button"
+                  onClick={() => onToggleTrackInPlaylist(pl.id, track.id)}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl subtle-btn text-sm font-semibold flex items-center justify-between"
+                >
+                  <span className="truncate">{pl.name}</span>
+                  <span
+                    className={`text-xs font-bold shrink-0 ${
+                      included
+                        ? "text-[#6F9FC8]"
+                        : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {included ? "Added" : "+ Add"}
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onCreateNew();
+          }}
+          className="mt-3 w-full min-h-[44px] rounded-xl border border-dashed border-[var(--hairline)] text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+        >
+          + New Playlist
+        </button>
+      </div>
+    </div>
+  );
+}

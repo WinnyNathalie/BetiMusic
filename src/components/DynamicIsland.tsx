@@ -1,0 +1,629 @@
+"use client";
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import type { DriveTrack } from "@/types/music";
+import { loadIslandPos, saveIslandPos } from "@/lib/storage";
+import {
+  ChevronUpIcon,
+  HeartIcon,
+  NextIcon,
+  PauseIcon,
+  PlayIcon,
+  PrevIcon,
+  QueueIcon,
+  RepeatIcon,
+  ShuffleIcon,
+  TimerIcon,
+  VolumeIcon,
+} from "./Icons";
+
+type IslandMode = "compact" | "expanded" | "hidden";
+
+interface DynamicIslandProps {
+  currentTrack: DriveTrack | null;
+  queue: DriveTrack[];
+  isPlaying: boolean;
+  isBuffering: boolean;
+  isShuffle: boolean;
+  isRepeat: boolean;
+  isFavorite: boolean;
+  currentTime: number;
+  duration: number;
+  volume: number;
+  sleepRemainingSec: number | null;
+  onTogglePlay: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+  onSeek: (sec: number) => void;
+  onVolumeChange: (vol: number) => void;
+  onToggleShuffle: () => void;
+  onToggleRepeat: () => void;
+  onToggleFavorite: () => void;
+  onSetSleepTimer: (minutes: number | null) => void;
+  onSelectFromQueue: (track: DriveTrack) => void;
+}
+
+function formatTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return "0:00";
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s < 10 ? "0" : ""}${s}`;
+}
+
+export function DynamicIsland({
+  currentTrack,
+  queue,
+  isPlaying,
+  isBuffering,
+  isShuffle,
+  isRepeat,
+  isFavorite,
+  currentTime,
+  duration,
+  volume,
+  sleepRemainingSec,
+  onTogglePlay,
+  onPrev,
+  onNext,
+  onSeek,
+  onVolumeChange,
+  onToggleShuffle,
+  onToggleRepeat,
+  onToggleFavorite,
+  onSetSleepTimer,
+  onSelectFromQueue,
+}: DynamicIslandProps) {
+  const [mode, setMode] = useState<IslandMode>("compact");
+  const [hiddenSide, setHiddenSide] = useState<"left" | "right">("right");
+  const [coords, setCoords] = useState<{ x: number; y: number } | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [willDock, setWillDock] = useState(false);
+  const [showQueue, setShowQueue] = useState(false);
+  const [showSleepMenu, setShowSleepMenu] = useState(false);
+  const [lastNonZeroVol, setLastNonZeroVol] = useState(0.85);
+
+  const islandRef = useRef<HTMLDivElement | null>(null);
+  const suppressClickRef = useRef(false);
+  const dragRef = useRef<{
+    id: number;
+    sx: number;
+    sy: number;
+    ox: number;
+    oy: number;
+    moved: boolean;
+    dockSide: "left" | "right" | null;
+  } | null>(null);
+
+  useEffect(() => {
+    const saved = loadIslandPos();
+    if (saved) {
+      setCoords({ x: saved.x, y: saved.y });
+      if (saved.hiddenSide) setHiddenSide(saved.hiddenSide);
+    }
+  }, []);
+
+  const clampCoords = useCallback(() => {
+    const el = islandRef.current;
+    if (!el) return;
+    setCoords((prev) => {
+      if (!prev) return null;
+      const r = el.getBoundingClientRect();
+      const pad = 12;
+      const nx = Math.min(Math.max(pad, prev.x), Math.max(pad, window.innerWidth - r.width - pad));
+      const ny = Math.min(Math.max(pad, prev.y), Math.max(pad, window.innerHeight - r.height - pad));
+      return { x: nx, y: ny };
+    });
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener("resize", clampCoords);
+    return () => window.removeEventListener("resize", clampCoords);
+  }, [clampCoords]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (e.key === "h" || e.key === "H") {
+        setMode((prev) => (prev === "hidden" ? "compact" : "hidden"));
+      } else if (e.key === "Escape" && mode === "expanded") {
+        setMode("compact");
+        setShowQueue(false);
+        setShowSleepMenu(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mode]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.closest("input[type='range']")) return;
+    const el = islandRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    dragRef.current = {
+      id: e.pointerId,
+      sx: e.clientX,
+      sy: e.clientY,
+      ox: r.left,
+      oy: r.top,
+      moved: false,
+      dockSide: null,
+    };
+  };
+
+  useEffect(() => {
+    const EDGE_THRESHOLD = 28;
+
+    const onMove = (e: PointerEvent) => {
+      const drag = dragRef.current;
+      const el = islandRef.current;
+      if (!drag || !el || e.pointerId !== drag.id) return;
+
+      const dx = e.clientX - drag.sx;
+      const dy = e.clientY - drag.sy;
+      if (!drag.moved && Math.hypot(dx, dy) > 6) {
+        drag.moved = true;
+        setIsDragging(true);
+      }
+      if (!drag.moved) return;
+
+      const r = el.getBoundingClientRect();
+      const rawX = drag.ox + dx;
+      const nextY = Math.min(Math.max(12, drag.oy + dy), window.innerHeight - r.height - 12);
+
+      if (mode === "hidden") {
+        const x = hiddenSide === "left" ? 0 : window.innerWidth - r.width;
+        setCoords({ x, y: nextY });
+        return;
+      }
+
+      const clampedX = Math.min(Math.max(0, rawX), window.innerWidth - r.width);
+      setCoords({ x: clampedX, y: nextY });
+
+      const nearLeft = rawX <= EDGE_THRESHOLD || e.clientX <= 36;
+      const nearRight =
+        rawX + r.width >= window.innerWidth - EDGE_THRESHOLD ||
+        e.clientX >= window.innerWidth - 36;
+
+      if (nearLeft) {
+        drag.dockSide = "left";
+        setWillDock(true);
+      } else if (nearRight) {
+        drag.dockSide = "right";
+        setWillDock(true);
+      } else {
+        drag.dockSide = null;
+        setWillDock(false);
+      }
+    };
+
+    const onEnd = (e: PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag || e.pointerId !== drag.id) return;
+
+      if (drag.moved) {
+        setIsDragging(false);
+        setWillDock(false);
+        suppressClickRef.current = true;
+        setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 140);
+
+        if (drag.dockSide && mode !== "hidden") {
+          const side = drag.dockSide;
+          setHiddenSide(side);
+          setMode("hidden");
+          setShowQueue(false);
+          setShowSleepMenu(false);
+          saveIslandPos({
+            x: side === "left" ? 28 : Math.max(28, window.innerWidth - 384),
+            y: Math.min(Math.max(56, drag.oy + (e.clientY - drag.sy)), window.innerHeight - 104),
+            hiddenSide: side,
+          });
+        } else {
+          const el = islandRef.current;
+          if (el) {
+            const r = el.getBoundingClientRect();
+            saveIslandPos({ x: r.left, y: r.top, hiddenSide });
+          }
+        }
+      }
+      dragRef.current = null;
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+    };
+  }, [mode, hiddenSide]);
+
+  const restoreFromEdge = () => {
+    if (suppressClickRef.current) return;
+    setMode("compact");
+    const compactW = Math.min(window.innerWidth * 0.94, 356);
+    const nextX =
+      hiddenSide === "left"
+        ? 24
+        : Math.max(24, window.innerWidth - compactW - 24);
+    setCoords((prev) => ({
+      x: nextX,
+      y: prev ? Math.min(Math.max(16, prev.y), window.innerHeight - 96) : 16,
+    }));
+  };
+
+  const handleToggleMute = () => {
+    if (volume > 0) {
+      setLastNonZeroVol(volume);
+      onVolumeChange(0);
+    } else {
+      onVolumeChange(lastNonZeroVol || 0.8);
+    }
+  };
+
+  const title = currentTrack ? currentTrack.title : "No track selected";
+  const artist = currentTrack
+    ? isBuffering
+      ? "Loading audio..."
+      : currentTrack.artist
+    : "Choose a track to play";
+
+  const hiddenStyle: React.CSSProperties =
+    mode === "hidden" && coords
+      ? { top: `${Math.min(Math.max(56, coords.y), typeof window !== "undefined" ? window.innerHeight - 104 : 300)}px`, transform: "none" }
+      : {};
+
+  const customStyle: React.CSSProperties =
+    mode !== "hidden" && coords
+      ? { left: `${coords.x}px`, top: `${coords.y}px` }
+      : {};
+
+  if (mode === "hidden") {
+    return (
+      <div
+        ref={islandRef}
+        role="region"
+        aria-label="Hidden music player handle"
+        onPointerDown={handlePointerDown}
+        style={hiddenStyle}
+        className={`nai-island on-dark nai-hidden-bar ${
+          hiddenSide === "left" ? "nai-hidden-left" : "nai-hidden-right"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={restoreFromEdge}
+          aria-label="Show Dynamic Island player"
+          title="Show player (H)"
+          className="nai-line-btn"
+        >
+          <span className="nai-line-pill" aria-hidden="true" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={islandRef}
+      role="region"
+      aria-label="Dynamic Island music player"
+      onPointerDown={handlePointerDown}
+      style={customStyle}
+      className={`nai-island on-dark ${
+        coords ? "island-custom-pos" : "island-default-pos"
+      } ${isDragging ? "is-dragging" : ""} ${willDock ? "will-dock" : ""} ${
+        mode === "compact"
+          ? "rounded-full px-2.5 py-1.5 w-[min(94vw,356px)]"
+          : "rounded-[28px] p-4 w-[min(94vw,376px)]"
+      }`}
+    >
+      {mode === "compact" ? (
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (!suppressClickRef.current) setMode("expanded");
+            }}
+            aria-label="Expand Dynamic Island"
+            className="flex items-center gap-2.5 min-w-0 flex-1 text-left min-h-[38px] pl-2"
+          >
+            {isPlaying && (
+              <span
+                className="inline-flex items-center gap-0.5 eq-playing shrink-0"
+                aria-hidden="true"
+              >
+                <span className="eq-bar" />
+                <span className="eq-bar" />
+                <span className="eq-bar" />
+              </span>
+            )}
+            <span className="text-xs font-semibold truncate flex-1 text-[var(--island-text)]">
+              {title}
+            </span>
+          </button>
+
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={onPrev}
+              disabled={!currentTrack}
+              aria-label="Previous track"
+              className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10 transition-colors text-[var(--island-text)]"
+            >
+              <PrevIcon size={13} />
+            </button>
+            <button
+              type="button"
+              onClick={onTogglePlay}
+              disabled={!currentTrack}
+              aria-label={isPlaying ? "Pause" : "Play"}
+              style={{
+                backgroundColor: "var(--island-accent)",
+                color: "var(--island-accent-ink)",
+              }}
+              className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 hover:opacity-90 transition-opacity"
+            >
+              {isPlaying ? <PauseIcon size={13} /> : <PlayIcon size={13} />}
+            </button>
+            <button
+              type="button"
+              onClick={onNext}
+              disabled={!currentTrack}
+              aria-label="Next track"
+              className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10 transition-colors text-[var(--island-text)]"
+            >
+              <NextIcon size={13} />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-3.5">
+          {/* Header */}
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold truncate text-[var(--island-text)]">
+                {title}
+              </p>
+              <p className="text-[11px] truncate text-[var(--island-muted)]">
+                {artist}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMode("compact");
+                setShowQueue(false);
+                setShowSleepMenu(false);
+              }}
+              aria-label="Collapse Dynamic Island"
+              className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 text-[var(--island-muted)] shrink-0"
+              title="Collapse (Esc)"
+            >
+              <ChevronUpIcon />
+            </button>
+          </div>
+
+          {/* Seekbar */}
+          <div className="flex items-center gap-2.5">
+            <span className="text-[11px] tabular-nums w-8 text-right text-[var(--island-muted)]">
+              {formatTime(currentTime)}
+            </span>
+            <label htmlFor="nai-seek-input" className="sr-only">
+              Seek track position
+            </label>
+            <input
+              id="nai-seek-input"
+              type="range"
+              min={0}
+              max={duration > 0 ? Math.floor(duration) : 100}
+              value={duration > 0 ? Math.min(Math.floor(currentTime), Math.floor(duration)) : 0}
+              disabled={!currentTrack || duration <= 0}
+              onChange={(e) => onSeek(Number(e.target.value))}
+              className="nai-seek flex-1"
+            />
+            <span className="text-[11px] tabular-nums w-8 text-[var(--island-muted)]">
+              {formatTime(duration)}
+            </span>
+          </div>
+
+          {/* Transport Row */}
+          <div className="flex items-center justify-between px-1">
+            <button
+              type="button"
+              onClick={onToggleShuffle}
+              aria-pressed={isShuffle}
+              aria-label="Toggle shuffle"
+              className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10"
+              style={{ color: isShuffle ? "#6F9FC8" : "var(--island-muted)" }}
+            >
+              <ShuffleIcon />
+            </button>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={onPrev}
+                disabled={!currentTrack}
+                aria-label="Previous track"
+                className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 text-[var(--island-text)]"
+              >
+                <PrevIcon size={16} />
+              </button>
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                disabled={!currentTrack}
+                aria-label={isPlaying ? "Pause" : "Play"}
+                style={{
+                  backgroundColor: "var(--island-accent)",
+                  color: "var(--island-accent-ink)",
+                }}
+                className="w-11 h-11 rounded-full flex items-center justify-center hover:opacity-90 transition-opacity shadow-sm"
+              >
+                {isPlaying ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
+              </button>
+              <button
+                type="button"
+                onClick={onNext}
+                disabled={!currentTrack}
+                aria-label="Next track"
+                className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 text-[var(--island-text)]"
+              >
+                <NextIcon size={16} />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={onToggleRepeat}
+              aria-pressed={isRepeat}
+              aria-label="Toggle repeat"
+              className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10"
+              style={{ color: isRepeat ? "#6F9FC8" : "var(--island-muted)" }}
+            >
+              <RepeatIcon />
+            </button>
+          </div>
+
+          {/* Volume + Sleep Timer + Queue + Favorite Row */}
+          <div className="pt-2.5 border-t border-white/10 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 flex-1 max-w-[140px]">
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                aria-label={volume === 0 ? "Unmute" : "Mute"}
+                className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10 text-[var(--island-muted)]"
+              >
+                <VolumeIcon muted={volume === 0} />
+              </button>
+              <label htmlFor="nai-volume-input" className="sr-only">
+                Volume
+              </label>
+              <input
+                id="nai-volume-input"
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(volume * 100)}
+                onChange={(e) => onVolumeChange(Number(e.target.value) / 100)}
+                className="nai-seek flex-1"
+              />
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSleepMenu((v) => !v);
+                  setShowQueue(false);
+                }}
+                aria-label="Sleep timer"
+                aria-expanded={showSleepMenu}
+                className="h-8 px-2 rounded-full flex items-center gap-1 hover:bg-white/10 text-[11px] font-semibold"
+                style={{
+                  color: sleepRemainingSec !== null ? "#D8CBB2" : "var(--island-muted)",
+                }}
+              >
+                <TimerIcon />
+                {sleepRemainingSec !== null && (
+                  <span className="tabular-nums">
+                    {Math.ceil(sleepRemainingSec / 60)}m
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowQueue((v) => !v);
+                  setShowSleepMenu(false);
+                }}
+                aria-label="Up next queue"
+                aria-expanded={showQueue}
+                className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10"
+                style={{ color: showQueue ? "#6F9FC8" : "var(--island-muted)" }}
+              >
+                <QueueIcon />
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleFavorite}
+                disabled={!currentTrack}
+                aria-label={isFavorite ? "Remove from favorites" : "Add to favorites"}
+                className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10"
+                style={{ color: isFavorite ? "#6F9FC8" : "var(--island-muted)" }}
+              >
+                <HeartIcon filled={isFavorite} size={15} />
+              </button>
+            </div>
+          </div>
+
+          {/* Sleep Timer Selector */}
+          {showSleepMenu && (
+            <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-1.5">
+              <span className="text-[11px] text-[var(--island-muted)] font-semibold">
+                Sleep
+              </span>
+              <div className="flex items-center gap-1">
+                {[null, 15, 30, 60].map((mins) => (
+                  <button
+                    key={String(mins)}
+                    type="button"
+                    onClick={() => {
+                      onSetSleepTimer(mins);
+                      setShowSleepMenu(false);
+                    }}
+                    className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold bg-white/10 hover:bg-white/20 text-[var(--island-text)]"
+                  >
+                    {mins === null ? "Off" : `${mins}m`}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Up Next Queue List */}
+          {showQueue && (
+            <div className="pt-2 border-t border-white/10 max-h-40 overflow-y-auto space-y-1">
+              <p className="text-[11px] font-semibold text-[var(--island-muted)] mb-1">
+                Up Next ({queue.length})
+              </p>
+              {queue.length === 0 ? (
+                <p className="text-xs text-[var(--island-muted)] py-2">
+                  Queue is empty.
+                </p>
+              ) : (
+                queue.slice(0, 12).map((item) => {
+                  const active = currentTrack?.id === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onSelectFromQueue(item)}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 transition-colors ${
+                        active
+                          ? "bg-white/15 text-[var(--island-text)] font-bold"
+                          : "hover:bg-white/10 text-[var(--island-muted)]"
+                      }`}
+                    >
+                      <span className="truncate">{item.title}</span>
+                      {active && <span className="text-[10px] text-[#6F9FC8]">Now</span>}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
