@@ -18,7 +18,6 @@ export const metadata: Metadata = {
     statusBarStyle: "black-translucent",
   },
   icons: {
-    icon: "/icons/betimusic-192.png",
     apple: "/icons/betimusic-512.png",
   },
 };
