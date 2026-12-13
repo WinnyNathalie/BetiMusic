@@ -26,8 +26,10 @@ import { DynamicIsland } from "./DynamicIsland";
 import {
   HeartIcon,
   HomeIcon,
+  PlayIcon,
   SearchIcon,
   SettingsIcon,
+  ShuffleIcon,
   SyncIcon,
   TracksIcon,
 } from "./Icons";
@@ -577,7 +579,17 @@ export function TideApp() {
   const handlePlayAllInPlaylist = (id: string) => {
     const list = getTracksForFilter(id);
     if (list.length > 0) {
+      setIsShuffle(false);
       playTrack(list[0], list);
+    }
+  };
+
+  const handleShufflePlayInPlaylist = (id: string) => {
+    const list = getTracksForFilter(id);
+    if (list.length > 0) {
+      setIsShuffle(true);
+      const randomTrack = list[Math.floor(Math.random() * list.length)];
+      playTrack(randomTrack, list);
     }
   };
 
@@ -919,6 +931,7 @@ export function TideApp() {
                   setActiveFilter("all");
                 }}
                 onPlayAll={handlePlayAllInPlaylist}
+                onShufflePlay={handleShufflePlayInPlaylist}
                 onEditPlaylist={(id) => {
                   const found = playlists.find((p) => p.id === id) || null;
                   setEditingPlaylist(found);
@@ -1037,32 +1050,65 @@ export function TideApp() {
                 </span>
               </div>
 
-              {playlists.some((p) => p.id === activeFilter) && (
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setAddingSongsPlaylistId(activeFilter)}
-                    style={{
-                      backgroundColor: "var(--nav-active-bg)",
-                      color: "var(--nav-active-text)",
-                    }}
-                    className="min-h-[36px] px-3 rounded-xl text-xs font-bold"
-                  >
-                    + Add Songs
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const found = playlists.find((p) => p.id === activeFilter) || null;
-                      setEditingPlaylist(found);
-                      setPlaylistModalOpen(true);
-                    }}
-                    className="min-h-[36px] px-3 rounded-xl subtle-btn text-xs font-semibold"
-                  >
-                    Edit
-                  </button>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {visibleTracks.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsShuffle(false);
+                        playTrack(visibleTracks[0], visibleTracks);
+                      }}
+                      className="min-h-[36px] px-3 rounded-xl subtle-btn text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <PlayIcon size={11} />
+                      <span>Play</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsShuffle(true);
+                        const pick =
+                          visibleTracks[
+                            Math.floor(Math.random() * visibleTracks.length)
+                          ];
+                        playTrack(pick, visibleTracks);
+                      }}
+                      className="min-h-[36px] px-3 rounded-xl subtle-btn text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <ShuffleIcon size={13} />
+                      <span>Shuffle</span>
+                    </button>
+                  </>
+                )}
+
+                {playlists.some((p) => p.id === activeFilter) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setAddingSongsPlaylistId(activeFilter)}
+                      style={{
+                        backgroundColor: "var(--nav-active-bg)",
+                        color: "var(--nav-active-text)",
+                      }}
+                      className="min-h-[36px] px-3 rounded-xl text-xs font-bold"
+                    >
+                      + Add Songs
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const found = playlists.find((p) => p.id === activeFilter) || null;
+                        setEditingPlaylist(found);
+                        setPlaylistModalOpen(true);
+                      }}
+                      className="min-h-[36px] px-3 rounded-xl subtle-btn text-xs font-semibold"
+                    >
+                      Edit
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
 
             {loadingTracks ? (

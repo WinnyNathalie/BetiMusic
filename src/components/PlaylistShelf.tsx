@@ -2,6 +2,7 @@
 
 import React, { useRef } from "react";
 import { JACKET_THEMES, type JacketThemeSpec } from "@/types/music";
+import { PlayIcon, ShuffleIcon } from "./Icons";
 import { CoastalRelief, VinylDisc } from "./VinylDisc";
 
 export interface ShelfPlaylistItem {
@@ -20,6 +21,7 @@ interface PlaylistShelfProps {
   onOpenPlaylist: (id: string) => void;
   onCloseExpanded: () => void;
   onPlayAll: (id: string) => void;
+  onShufflePlay: (id: string) => void;
   onEditPlaylist?: (id: string) => void;
 }
 
@@ -30,6 +32,7 @@ export function PlaylistShelf({
   onOpenPlaylist,
   onCloseExpanded,
   onPlayAll,
+  onShufflePlay,
   onEditPlaylist,
 }: PlaylistShelfProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -173,15 +176,36 @@ export function PlaylistShelf({
                   {expandedItem.trackCount}{" "}
                   {expandedItem.trackCount === 1 ? "track" : "tracks"}
                 </p>
-                <div className="mt-4 flex flex-wrap justify-center md:justify-start gap-2">
+                <div className="mt-4 flex flex-wrap justify-center md:justify-start gap-2.5">
                   <button
                     type="button"
                     disabled={expandedItem.trackCount === 0}
                     onClick={() => onPlayAll(expandedItem.id)}
                     style={{ backgroundColor: t.btnBg, color: t.btnText }}
-                    className="min-h-[44px] px-5 rounded-xl text-sm font-bold shadow-sm transition-transform active:scale-95"
+                    className="min-h-[44px] px-5 rounded-xl text-sm font-bold shadow-sm transition-transform active:scale-95 inline-flex items-center gap-2"
                   >
-                    Play All
+                    <PlayIcon size={13} />
+                    <span>Play All</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={expandedItem.trackCount === 0}
+                    onClick={() => onShufflePlay(expandedItem.id)}
+                    style={{
+                      color: expandedItem.coverImage ? "#FFFFFF" : t.text,
+                      borderColor:
+                        t.dark || expandedItem.coverImage
+                          ? "rgba(255, 255, 255, 0.35)"
+                          : "rgba(10, 19, 31, 0.28)",
+                      backgroundColor:
+                        t.dark || expandedItem.coverImage
+                          ? "rgba(255, 255, 255, 0.12)"
+                          : "rgba(10, 19, 31, 0.08)",
+                    }}
+                    className="min-h-[44px] px-4 rounded-xl border text-sm font-bold transition-transform active:scale-95 hover:opacity-90 inline-flex items-center gap-2"
+                  >
+                    <ShuffleIcon size={14} />
+                    <span>Shuffle</span>
                   </button>
                 </div>
               </div>
