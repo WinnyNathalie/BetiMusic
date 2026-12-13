@@ -182,6 +182,10 @@ export function parseBackupJson(raw: string): {
           ...p,
           theme: VALID_THEMES.includes(p.theme) ? p.theme : "dune",
           trackIds: p.trackIds.filter((id): id is string => typeof id === "string"),
+          coverImage:
+            typeof p.coverImage === "string" && p.coverImage.startsWith("data:image/")
+              ? p.coverImage
+              : undefined,
         }))
     : [];
 

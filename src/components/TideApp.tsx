@@ -241,6 +241,7 @@ export function TideApp() {
       name: p.name,
       trackCount: getTracksForFilter(p.id).length,
       theme: JACKET_THEMES[p.theme] || JACKET_THEMES.dune,
+      coverImage: p.coverImage,
       isCustom: true,
     }));
     return [...builtIn, ...custom];
@@ -403,13 +404,16 @@ export function TideApp() {
   const handleSavePlaylist = (
     name: string,
     jacketTheme: JacketThemeKey,
-    existingId?: string
+    existingId?: string,
+    coverImage?: string
   ) => {
     setPlaylists((prev) => {
       let next: CustomPlaylist[];
       if (existingId) {
         next = prev.map((p) =>
-          p.id === existingId ? { ...p, name, theme: jacketTheme } : p
+          p.id === existingId
+            ? { ...p, name, theme: jacketTheme, coverImage }
+            : p
         );
       } else {
         const newPl: CustomPlaylist = {
@@ -417,6 +421,7 @@ export function TideApp() {
           name,
           theme: jacketTheme,
           trackIds: [],
+          coverImage,
           createdAt: new Date().toISOString(),
         };
         next = [...prev, newPl];
@@ -919,11 +924,21 @@ export function TideApp() {
                           onClick={() => handleOpenPlaylist(pl.id)}
                           className="min-h-[44px] flex-1 min-w-0 text-left flex items-center gap-3"
                         >
-                          <span
-                            className="w-10 h-10 rounded-xl shrink-0 border border-white/20 shadow-sm"
-                            style={{ background: spec.bg }}
-                            aria-hidden="true"
-                          />
+                          {pl.coverImage ? (
+                            <img
+                              src={pl.coverImage}
+                              alt=""
+                              width={40}
+                              height={40}
+                              className="w-10 h-10 rounded-xl shrink-0 object-cover border border-white/20 shadow-sm"
+                            />
+                          ) : (
+                            <span
+                              className="w-10 h-10 rounded-xl shrink-0 border border-white/20 shadow-sm"
+                              style={{ background: spec.bg }}
+                              aria-hidden="true"
+                            />
+                          )}
                           <span className="min-w-0">
                             <span className="block text-sm font-bold text-[var(--text-primary)] truncate">
                               {pl.name}

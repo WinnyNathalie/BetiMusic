@@ -30,6 +30,7 @@ export interface CustomPlaylist {
   name: string;
   theme: JacketThemeKey;
   trackIds: string[];
+  coverImage?: string;
   createdAt: string;
 }
 

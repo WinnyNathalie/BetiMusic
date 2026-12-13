@@ -12,8 +12,42 @@ interface PlaylistEditorModalProps {
   open: boolean;
   editingPlaylist: CustomPlaylist | null;
   onClose: () => void;
-  onSave: (name: string, theme: JacketThemeKey, existingId?: string) => void;
+  onSave: (
+    name: string,
+    theme: JacketThemeKey,
+    existingId?: string,
+    coverImage?: string
+  ) => void;
   onDelete?: (id: string) => void;
+}
+
+function compressCoverImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read image file."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Invalid image file."));
+      img.onload = () => {
+        const maxSide = 480;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("Canvas unavailable."));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", 0.82));
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export function PlaylistEditorModal({
@@ -25,12 +59,14 @@ export function PlaylistEditorModal({
 }: PlaylistEditorModalProps) {
   const [name, setName] = useState("");
   const [theme, setTheme] = useState<JacketThemeKey>("dune");
+  const [coverImage, setCoverImage] = useState<string | undefined>(undefined);
   const [error, setError] = useState("");
 
   useEffect(() => {
     if (open) {
       setName(editingPlaylist ? editingPlaylist.name : "");
       setTheme(editingPlaylist ? editingPlaylist.theme : "dune");
+      setCoverImage(editingPlaylist?.coverImage);
       setError("");
     }
   }, [open, editingPlaylist]);
@@ -53,8 +89,26 @@ export function PlaylistEditorModal({
       setError("Enter a playlist name.");
       return;
     }
-    onSave(trimmed, theme, editingPlaylist?.id);
+    onSave(trimmed, theme, editingPlaylist?.id, coverImage);
     onClose();
+  };
+
+  const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setError("Please select an image file (JPG, PNG, WebP).");
+      return;
+    }
+    try {
+      const compressed = await compressCoverImage(file);
+      setCoverImage(compressed);
+      setError("");
+    } catch {
+      setError("Could not process image. Try another file.");
+    } finally {
+      e.target.value = "";
+    }
   };
 
   return (
@@ -133,6 +187,53 @@ export function PlaylistEditorModal({
                   />
                 );
               })}
+            </div>
+          </div>
+
+          <div>
+            <span className="block text-xs font-semibold text-[var(--text-secondary)] mb-2">
+              Cover Image (Optional)
+            </span>
+            <div className="flex items-center gap-3">
+              {coverImage ? (
+                <img
+                  src={coverImage}
+                  alt="Playlist cover preview"
+                  width={56}
+                  height={56}
+                  className="w-14 h-14 rounded-xl object-cover border border-[var(--hairline)] shrink-0"
+                />
+              ) : (
+                <span
+                  style={{ background: JACKET_THEMES[theme].bg }}
+                  className="w-14 h-14 rounded-xl border border-[var(--hairline)] shrink-0"
+                  aria-hidden="true"
+                />
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <label
+                  htmlFor="playlist-cover-upload"
+                  className="min-h-[40px] px-3.5 rounded-xl subtle-btn text-xs font-semibold inline-flex items-center"
+                >
+                  {coverImage ? "Change Image" : "Upload Image"}
+                </label>
+                <input
+                  id="playlist-cover-upload"
+                  type="file"
+                  accept="image/*"
+                  onChange={handleCoverUpload}
+                  className="sr-only"
+                />
+                {coverImage && (
+                  <button
+                    type="button"
+                    onClick={() => setCoverImage(undefined)}
+                    className="min-h-[40px] px-3 rounded-xl text-xs font-semibold text-[#E07A85] hover:bg-white/5"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
