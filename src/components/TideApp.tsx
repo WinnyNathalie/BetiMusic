@@ -862,24 +862,26 @@ export function TideApp() {
             </div>
           </header>
 
-          {/* Playlist Shelf (visible on Home tab) */}
+          {/* Playlist Shelf (Desktop horizontal square scroll only; mobile uses Playlists tab) */}
           {activeNav === "home" && (
-            <PlaylistShelf
-              items={shelfItems}
-              expandedId={expandedPlaylistId}
-              isPlaying={isPlaying}
-              onOpenPlaylist={handleOpenPlaylist}
-              onCloseExpanded={() => {
-                setExpandedPlaylistId(null);
-                setActiveFilter("all");
-              }}
-              onPlayAll={handlePlayAllInPlaylist}
-              onEditPlaylist={(id) => {
-                const found = playlists.find((p) => p.id === id) || null;
-                setEditingPlaylist(found);
-                setPlaylistModalOpen(true);
-              }}
-            />
+            <div className="hidden lg:block">
+              <PlaylistShelf
+                items={shelfItems}
+                expandedId={expandedPlaylistId}
+                isPlaying={isPlaying}
+                onOpenPlaylist={handleOpenPlaylist}
+                onCloseExpanded={() => {
+                  setExpandedPlaylistId(null);
+                  setActiveFilter("all");
+                }}
+                onPlayAll={handlePlayAllInPlaylist}
+                onEditPlaylist={(id) => {
+                  const found = playlists.find((p) => p.id === id) || null;
+                  setEditingPlaylist(found);
+                  setPlaylistModalOpen(true);
+                }}
+              />
+            </div>
           )}
 
           {/* Dedicated Playlists Directory View (mobile Playlists tab) */}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef } from "react";
 import { JACKET_THEMES, type JacketThemeSpec } from "@/types/music";
 import { CoastalRelief, VinylDisc } from "./VinylDisc";
 
@@ -32,10 +32,13 @@ export function PlaylistShelf({
   onPlayAll,
   onEditPlaylist,
 }: PlaylistShelfProps) {
-  const [shelfStart, setShelfStart] = useState(0);
-  const visibleCount = 3;
-  const maxStart = Math.max(0, items.length - visibleCount);
-  const clampedStart = Math.min(Math.max(0, shelfStart), maxStart);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollShelf = (direction: -1 | 1) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollBy({ left: direction * 250, behavior: "smooth" });
+  };
 
   const expandedItem = expandedId
     ? items.find((i) => i.id === expandedId) || items[0]
@@ -195,41 +198,40 @@ export function PlaylistShelf({
         <h2 className="heading-tight text-xl font-bold text-[var(--text-primary)]">
           Playlists
         </h2>
-        {items.length > visibleCount && (
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={clampedStart === 0}
-              onClick={() => setShelfStart(clampedStart - 1)}
-              aria-label="Previous playlists"
-              className="min-h-[40px] min-w-[40px] rounded-xl subtle-btn text-sm font-bold transition-colors"
-            >
-              &lt;
-            </button>
-            <button
-              type="button"
-              disabled={clampedStart >= maxStart}
-              onClick={() => setShelfStart(clampedStart + 1)}
-              aria-label="Next playlists"
-              className="min-h-[40px] min-w-[40px] rounded-xl subtle-btn text-sm font-bold transition-colors"
-            >
-              &gt;
-            </button>
-          </div>
-        )}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => scrollShelf(-1)}
+            aria-label="Scroll playlists left"
+            className="min-h-[38px] min-w-[38px] rounded-xl subtle-btn text-sm font-bold transition-colors"
+          >
+            &lt;
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollShelf(1)}
+            aria-label="Scroll playlists right"
+            className="min-h-[38px] min-w-[38px] rounded-xl subtle-btn text-sm font-bold transition-colors"
+          >
+            &gt;
+          </button>
+        </div>
       </div>
 
-      <div className="shelf-grid grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6 pt-2">
-        {items.slice(clampedStart, clampedStart + visibleCount).map((pl) => {
+      <div
+        ref={scrollRef}
+        className="shelf-grid shelf-scroll flex items-stretch gap-5 overflow-x-auto pb-3 pt-2 snap-x snap-mandatory"
+      >
+        {items.map((pl) => {
           const t = pl.theme;
           return (
-            <div key={pl.id} className="jacket-wrap">
+            <div key={pl.id} className="jacket-wrap w-[208px] shrink-0 snap-start">
               <VinylDisc labelColor={t.labelColor} />
               <button
                 type="button"
                 onClick={() => onOpenPlaylist(pl.id)}
                 style={{ background: t.bg, color: pl.coverImage ? "#FFFFFF" : t.text }}
-                className={`jacket-card ${t.dark || pl.coverImage ? "on-dark" : ""} p-5 pl-7 flex flex-col justify-between`}
+                className={`jacket-card aspect-square ${t.dark || pl.coverImage ? "on-dark" : ""} p-5 pl-6 flex flex-col justify-between`}
               >
                 {pl.coverImage ? (
                   <>
