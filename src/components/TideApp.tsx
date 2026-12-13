@@ -1251,7 +1251,7 @@ export function TideApp() {
                   return (
                     <li
                       key={track.id}
-                      className={`track-row grid grid-cols-[32px_1fr_auto_44px_44px] items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl border border-transparent ${
+                      className={`track-row grid grid-cols-[26px_1fr_40px_40px] sm:grid-cols-[32px_1fr_auto_44px_44px] items-center gap-1.5 sm:gap-2 px-1 sm:px-3 py-1.5 rounded-xl border border-transparent ${
                         active
                           ? "track-row-active my-1"
                           : "hover:bg-[var(--surface-subtle)]"
