@@ -41,6 +41,7 @@ import { PlaylistShelf, type ShelfPlaylistItem } from "./PlaylistShelf";
 import { SettingsModal } from "./SettingsModal";
 
 type NavKey = "home" | "all" | "fav" | "playlists";
+const TRACKS_PER_PAGE = 20;
 
 function formatFileSize(bytes?: number): string {
   if (!bytes || bytes <= 0) return "";
@@ -60,6 +61,7 @@ export function TideApp() {
   const [activeFilter, setActiveFilter] = useState<string>("all");
   const [expandedPlaylistId, setExpandedPlaylistId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
   const [statusMsg, setStatusMsg] = useState("");
 
   // Library state
@@ -94,6 +96,7 @@ export function TideApp() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const tracklistTopRef = useRef<HTMLElement | null>(null);
 
   // Hydrate persisted client preferences
   useEffect(() => {
@@ -218,6 +221,25 @@ export function TideApp() {
         t.name.toLowerCase().includes(q)
     );
   }, [getTracksForFilter, activeFilter, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(visibleTracks.length / TRACKS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pageStartIdx = (safePage - 1) * TRACKS_PER_PAGE;
+  const paginatedTracks = useMemo(
+    () => visibleTracks.slice(pageStartIdx, pageStartIdx + TRACKS_PER_PAGE),
+    [visibleTracks, pageStartIdx]
+  );
+
+  // Reset to page 1 when switching playlist, nav filter, or search query
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeFilter, searchQuery, activeNav]);
+
+  const goToPage = (page: number) => {
+    const next = Math.min(Math.max(1, page), totalPages);
+    setCurrentPage(next);
+    tracklistTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   const shelfItems: ShelfPlaylistItem[] = useMemo(() => {
     const builtIn: ShelfPlaylistItem[] = [
@@ -1003,7 +1025,7 @@ export function TideApp() {
 
           {/* Tracklist Section with Loading, Error, Setup, and Empty States (R-27) */}
           {activeNav !== "playlists" && (
-          <section aria-label="Tracklist" className="flex-1 flex flex-col">
+          <section ref={tracklistTopRef} aria-label="Tracklist" className="flex-1 flex flex-col scroll-mt-20">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-2 border-b border-[var(--hairline)]">
               <div className="flex items-baseline gap-2.5 min-w-0">
                 <h2 className="heading-tight text-lg font-bold text-[var(--text-primary)] truncate">
@@ -1141,10 +1163,12 @@ export function TideApp() {
                 )}
               </div>
             ) : (
+              <>
               <ul className="divide-y divide-[var(--hairline)]" role="list">
-                {visibleTracks.map((track, idx) => {
+                {paginatedTracks.map((track, idx) => {
                   const active = currentTrack?.id === track.id;
                   const isFav = favorites.includes(track.id);
+                  const trackNumber = pageStartIdx + idx + 1;
                   return (
                     <li
                       key={track.id}
@@ -1165,7 +1189,7 @@ export function TideApp() {
                             <span className="eq-bar" />
                           </span>
                         ) : (
-                          String(idx + 1).padStart(2, "0")
+                          String(trackNumber).padStart(2, "0")
                         )}
                       </span>
 
@@ -1215,6 +1239,71 @@ export function TideApp() {
                   );
                 })}
               </ul>
+
+              {totalPages > 1 && (
+                <nav
+                  aria-label="Tracklist pagination"
+                  className="mt-5 pt-4 border-t border-[var(--hairline)] flex flex-wrap items-center justify-between gap-3"
+                >
+                  <span className="text-xs font-medium text-[var(--text-secondary)] tabular-nums">
+                    Showing {pageStartIdx + 1}-{Math.min(pageStartIdx + TRACKS_PER_PAGE, visibleTracks.length)} of {visibleTracks.length}
+                  </span>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safePage <= 1}
+                      onClick={() => goToPage(safePage - 1)}
+                      aria-label="Previous page"
+                      className="min-h-[40px] px-3 rounded-xl subtle-btn text-xs font-bold transition-colors"
+                    >
+                      &lt; Prev
+                    </button>
+
+                    <div className="hidden sm:flex items-center gap-1">
+                      {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => {
+                        const isCurrent = pageNum === safePage;
+                        return (
+                          <button
+                            key={pageNum}
+                            type="button"
+                            onClick={() => goToPage(pageNum)}
+                            aria-current={isCurrent ? "page" : undefined}
+                            style={
+                              isCurrent
+                                ? {
+                                    backgroundColor: "var(--nav-active-bg)",
+                                    color: "var(--nav-active-text)",
+                                  }
+                                : undefined
+                            }
+                            className={`min-h-[40px] min-w-[38px] px-2 rounded-xl text-xs font-bold tabular-nums transition-colors ${
+                              isCurrent ? "shadow-sm" : "subtle-btn"
+                            }`}
+                          >
+                            {pageNum}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <span className="sm:hidden text-xs font-semibold text-[var(--text-secondary)] px-2 tabular-nums">
+                      {safePage} / {totalPages}
+                    </span>
+
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages}
+                      onClick={() => goToPage(safePage + 1)}
+                      aria-label="Next page"
+                      className="min-h-[40px] px-3 rounded-xl subtle-btn text-xs font-bold transition-colors"
+                    >
+                      Next &gt;
+                    </button>
+                  </div>
+                </nav>
+              )}
+              </>
             )}
           </section>
           )}
