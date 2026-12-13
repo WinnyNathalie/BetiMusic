@@ -50,12 +50,6 @@ import { SettingsModal } from "./SettingsModal";
 type NavKey = "home" | "all" | "fav" | "playlists";
 const TRACKS_PER_PAGE = 20;
 
-function formatFileSize(bytes?: number): string {
-  if (!bytes || bytes <= 0) return "";
-  const mb = bytes / (1024 * 1024);
-  return `${mb.toFixed(1)} MB`;
-}
-
 export function TideApp() {
   // Auth state
   const [authChecked, setAuthChecked] = useState(false);
@@ -1251,7 +1245,7 @@ export function TideApp() {
                   return (
                     <li
                       key={track.id}
-                      className={`track-row grid grid-cols-[26px_1fr_40px_40px] sm:grid-cols-[32px_1fr_auto_44px_44px] items-center gap-1.5 sm:gap-2 px-1 sm:px-3 py-1.5 rounded-xl border border-transparent ${
+                      className={`track-row grid grid-cols-[26px_1fr_40px_40px] sm:grid-cols-[32px_1fr_44px_44px] items-center gap-1.5 sm:gap-2 px-1 sm:px-3 py-1.5 rounded-xl border border-transparent ${
                         active
                           ? "track-row-active my-1"
                           : "hover:bg-[var(--surface-subtle)]"
@@ -1284,10 +1278,6 @@ export function TideApp() {
                           {track.artist}
                         </span>
                       </button>
-
-                      <span className="hidden sm:inline text-xs font-medium text-[var(--text-secondary)] tabular-nums">
-                        {formatFileSize(track.size)}
-                      </span>
 
                       <button
                         type="button"

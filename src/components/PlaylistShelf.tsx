@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import { JACKET_THEMES, type JacketThemeSpec } from "@/types/music";
-import { PlayIcon, ShuffleIcon } from "./Icons";
+import { ChevronUpIcon, PlayIcon, ShuffleIcon } from "./Icons";
 import { CoastalRelief, VinylDisc } from "./VinylDisc";
 
 export interface ShelfPlaylistItem {
@@ -36,6 +36,7 @@ export function PlaylistShelf({
   onEditPlaylist,
 }: PlaylistShelfProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
 
   const scrollShelf = (direction: -1 | 1) => {
     const el = scrollRef.current;
@@ -217,35 +218,56 @@ export function PlaylistShelf({
   }
 
   return (
-    <section aria-label="Playlist shelf">
-      <div className="flex items-center justify-between mb-3">
-        <h2 className="heading-tight text-xl font-bold text-[var(--text-primary)]">
-          Playlists
-        </h2>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => scrollShelf(-1)}
-            aria-label="Scroll playlists left"
-            className="min-h-[38px] min-w-[38px] rounded-xl subtle-btn text-sm font-bold transition-colors"
+    <section aria-label="Playlist shelf" className="shrink-0">
+      <div className="flex items-center justify-between mb-2">
+        <button
+          type="button"
+          onClick={() => setCollapsed((v) => !v)}
+          aria-expanded={!collapsed}
+          aria-controls="playlist-shelf-strip"
+          className="min-h-[38px] px-1 -ml-1 rounded-xl flex items-center gap-2 text-left hover:opacity-85 transition-opacity"
+        >
+          <h2 className="heading-tight text-xl font-bold text-[var(--text-primary)]">
+            Playlists
+          </h2>
+          <span
+            className={`inline-flex items-center justify-center w-6 h-6 rounded-lg text-[var(--text-secondary)] transition-transform duration-200 ${
+              collapsed ? "rotate-180" : "rotate-0"
+            }`}
+            aria-hidden="true"
           >
-            &lt;
-          </button>
-          <button
-            type="button"
-            onClick={() => scrollShelf(1)}
-            aria-label="Scroll playlists right"
-            className="min-h-[38px] min-w-[38px] rounded-xl subtle-btn text-sm font-bold transition-colors"
-          >
-            &gt;
-          </button>
-        </div>
+            <ChevronUpIcon size={14} />
+          </span>
+        </button>
+
+        {!collapsed && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => scrollShelf(-1)}
+              aria-label="Scroll playlists left"
+              className="min-h-[38px] min-w-[38px] rounded-xl subtle-btn text-sm font-bold transition-colors"
+            >
+              &lt;
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollShelf(1)}
+              aria-label="Scroll playlists right"
+              className="min-h-[38px] min-w-[38px] rounded-xl subtle-btn text-sm font-bold transition-colors"
+            >
+              &gt;
+            </button>
+          </div>
+        )}
       </div>
 
-      <div
-        ref={scrollRef}
-        className="shelf-grid shelf-scroll flex items-stretch gap-5 overflow-x-auto pb-3 pt-2 snap-x snap-mandatory"
-      >
+      {!collapsed && (
+        <div
+          id="playlist-shelf-strip"
+          ref={scrollRef}
+          className="shelf-grid shelf-scroll flex items-stretch gap-5 overflow-x-auto pb-3 pt-2 snap-x snap-mandatory"
+        >
         {items.map((pl) => {
           const t = pl.theme;
           return (
@@ -310,7 +332,8 @@ export function PlaylistShelf({
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
     </section>
   );
 }
