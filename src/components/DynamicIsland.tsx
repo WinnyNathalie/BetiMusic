@@ -9,6 +9,7 @@ import {
   NextIcon,
   PauseIcon,
   PlayIcon,
+  PopoutIcon,
   PrevIcon,
   QueueIcon,
   RepeatIcon,
@@ -41,6 +42,9 @@ interface DynamicIslandProps {
   onToggleFavorite: () => void;
   onSetSleepTimer: (minutes: number | null) => void;
   onSelectFromQueue: (track: DriveTrack) => void;
+  pipSupported?: boolean;
+  pipActive?: boolean;
+  onTogglePip?: () => void;
 }
 
 function formatTime(sec: number): string {
@@ -72,6 +76,9 @@ export function DynamicIsland({
   onToggleFavorite,
   onSetSleepTimer,
   onSelectFromQueue,
+  pipSupported = false,
+  pipActive = false,
+  onTogglePip,
 }: DynamicIslandProps) {
   const [mode, setMode] = useState<IslandMode>("compact");
   const [hiddenSide, setHiddenSide] = useState<"left" | "right">("right");
@@ -395,19 +402,37 @@ export function DynamicIsland({
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setMode("compact");
-                setShowQueue(false);
-                setShowSleepMenu(false);
-              }}
-              aria-label="Collapse Dynamic Island"
-              className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 text-[var(--island-muted)] shrink-0"
-              title="Collapse (Esc)"
-            >
-              <ChevronUpIcon />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              {pipSupported && onTogglePip && (
+                <button
+                  type="button"
+                  onClick={onTogglePip}
+                  aria-label={
+                    pipActive
+                      ? "Close floating mini window"
+                      : "Open always-on-top mini window"
+                  }
+                  title={pipActive ? "Close mini window" : "Always-on-top mini window"}
+                  className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10"
+                  style={{ color: pipActive ? "#6F9FC8" : "var(--island-muted)" }}
+                >
+                  <PopoutIcon size={15} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("compact");
+                  setShowQueue(false);
+                  setShowSleepMenu(false);
+                }}
+                aria-label="Collapse Dynamic Island"
+                className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 text-[var(--island-muted)] shrink-0"
+                title="Collapse (Esc)"
+              >
+                <ChevronUpIcon />
+              </button>
+            </div>
           </div>
 
           {/* Seekbar */}

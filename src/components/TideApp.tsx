@@ -24,6 +24,11 @@ import { BackdropTexture } from "./BackdropTexture";
 import { BetiMascot } from "./BetiMascot";
 import { DynamicIsland } from "./DynamicIsland";
 import {
+  isDocumentPipSupported,
+  MiniPipPlayer,
+  openDocumentPipWindow,
+} from "./MiniPipPlayer";
+import {
   HeartIcon,
   HomeIcon,
   PlayIcon,
@@ -83,6 +88,10 @@ export function TideApp() {
   const [addingSongsPlaylistId, setAddingSongsPlaylistId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
+  // Desktop Document Picture-in-Picture always-on-top window
+  const [pipSupported, setPipSupported] = useState(false);
+  const [pipWindow, setPipWindow] = useState<Window | null>(null);
+
   // Audio playback state
   const [currentTrack, setCurrentTrack] = useState<DriveTrack | null>(null);
   const [activeQueue, setActiveQueue] = useState<DriveTrack[]>([]);
@@ -108,7 +117,31 @@ export function TideApp() {
     setFavorites(loadFavorites());
     setPlaylists(loadPlaylists());
     setVolume(loadVolume());
+    setPipSupported(isDocumentPipSupported());
   }, []);
+
+  useEffect(() => {
+    return () => {
+      pipWindow?.close();
+    };
+  }, [pipWindow]);
+
+  const handleTogglePip = useCallback(async () => {
+    if (pipWindow) {
+      pipWindow.close();
+      setPipWindow(null);
+      return;
+    }
+    try {
+      const win = await openDocumentPipWindow(theme);
+      if (!win) return;
+      win.addEventListener("pagehide", () => setPipWindow(null));
+      setPipWindow(win);
+    } catch {
+      setStatusMsg("Mini window blocked by browser");
+      setTimeout(() => setStatusMsg(""), 2500);
+    }
+  }, [pipWindow, theme]);
 
   // Check PIN session on mount
   useEffect(() => {
@@ -1428,6 +1461,31 @@ export function TideApp() {
         }}
         onSetSleepTimer={(mins) => setSleepRemainingSec(mins ? mins * 60 : null)}
         onSelectFromQueue={(track) => playTrack(track, activeQueue)}
+        pipSupported={pipSupported}
+        pipActive={Boolean(pipWindow)}
+        onTogglePip={() => void handleTogglePip()}
+      />
+
+      {/* ==================== DESKTOP ALWAYS-ON-TOP MINI WINDOW (DOCUMENT PiP) ==================== */}
+      <MiniPipPlayer
+        pipWindow={pipWindow}
+        theme={theme}
+        currentTrack={currentTrack}
+        isPlaying={isPlaying}
+        isShuffle={isShuffle}
+        isRepeat={isRepeat}
+        isFavorite={Boolean(currentTrack && favorites.includes(currentTrack.id))}
+        currentTime={currentTime}
+        duration={duration}
+        onTogglePlay={togglePlay}
+        onPrev={playPrev}
+        onNext={playNext}
+        onSeek={handleSeek}
+        onToggleShuffle={() => setIsShuffle((v) => !v)}
+        onToggleRepeat={() => setIsRepeat((v) => !v)}
+        onToggleFavorite={() => {
+          if (currentTrack) toggleFavorite(currentTrack.id);
+        }}
       />
 
       {/* ==================== MODALS ==================== */}

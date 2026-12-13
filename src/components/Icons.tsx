@@ -221,3 +221,12 @@ export function SettingsIcon({ size = 16 }: { size?: number }) {
     </svg>
   );
 }
+
+export function PopoutIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="2" y="3" width="12" height="10" rx="2" stroke="currentColor" strokeWidth="1.4" />
+      <rect x="7.5" y="7.2" width="4.8" height="3.8" rx="0.8" fill="currentColor" />
+    </svg>
+  );
+}
