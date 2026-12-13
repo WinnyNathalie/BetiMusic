@@ -697,7 +697,7 @@ export function TideApp() {
                   const active = activeFilter === p.id;
                   const count = getTracksForFilter(p.id).length;
                   return (
-                    <li key={p.id}>
+                    <li key={p.id} className="flex items-center gap-1 group">
                       <button
                         type="button"
                         onClick={() => handleOpenPlaylist(p.id)}
@@ -706,12 +706,24 @@ export function TideApp() {
                             ? { backgroundColor: "var(--surface-hover)" }
                             : undefined
                         }
-                        className="w-full min-h-[40px] px-3 rounded-xl text-xs font-semibold text-left text-[var(--text-primary)] hover:bg-[var(--surface-hover)] flex items-center justify-between transition-colors"
+                        className="flex-1 min-w-0 min-h-[40px] px-3 rounded-xl text-xs font-semibold text-left text-[var(--text-primary)] hover:bg-[var(--surface-hover)] flex items-center justify-between transition-colors"
                       >
                         <span className="truncate">{p.name}</span>
                         <span className="tabular-nums text-[var(--text-secondary)]">
                           {count}
                         </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPlaylist(p);
+                          setPlaylistModalOpen(true);
+                        }}
+                        aria-label={`Edit playlist ${p.name}`}
+                        title={`Edit ${p.name}`}
+                        className="min-h-[36px] min-w-[32px] rounded-lg text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] opacity-70 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                      >
+                        &hellip;
                       </button>
                     </li>
                   );
@@ -835,14 +847,30 @@ export function TideApp() {
 
           {/* Tracklist Section with Loading, Error, Setup, and Empty States (R-27) */}
           <section aria-label="Tracklist" className="flex-1 flex flex-col">
-            <div className="flex items-baseline justify-between pb-3 mb-2 border-b border-[var(--hairline)]">
-              <h2 className="heading-tight text-lg font-bold text-[var(--text-primary)]">
-                {activeListTitle}
-              </h2>
-              <span className="text-xs font-semibold text-[var(--text-secondary)] tabular-nums">
-                {visibleTracks.length}{" "}
-                {visibleTracks.length === 1 ? "track" : "tracks"}
-              </span>
+            <div className="flex items-center justify-between gap-2 pb-3 mb-2 border-b border-[var(--hairline)]">
+              <div className="flex items-baseline gap-2.5 min-w-0">
+                <h2 className="heading-tight text-lg font-bold text-[var(--text-primary)] truncate">
+                  {activeListTitle}
+                </h2>
+                <span className="text-xs font-semibold text-[var(--text-secondary)] tabular-nums shrink-0">
+                  {visibleTracks.length}{" "}
+                  {visibleTracks.length === 1 ? "track" : "tracks"}
+                </span>
+              </div>
+
+              {playlists.some((p) => p.id === activeFilter) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const found = playlists.find((p) => p.id === activeFilter) || null;
+                    setEditingPlaylist(found);
+                    setPlaylistModalOpen(true);
+                  }}
+                  className="min-h-[36px] px-3 rounded-xl subtle-btn text-xs font-semibold shrink-0"
+                >
+                  Edit Playlist
+                </button>
+              )}
             </div>
 
             {loadingTracks ? (
