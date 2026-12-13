@@ -12,6 +12,15 @@ const jakarta = Plus_Jakarta_Sans({
 export const metadata: Metadata = {
   title: "BetiMusic | Personal Drive Music Player",
   description: "Private coastal music player streaming directly from your Google Drive.",
+  appleWebApp: {
+    capable: true,
+    title: "BetiMusic",
+    statusBarStyle: "black-translucent",
+  },
+  icons: {
+    icon: "/icons/betimusic-192.png",
+    apple: "/icons/betimusic-512.png",
+  },
 };
 
 export const viewport: Viewport = {

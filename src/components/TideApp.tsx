@@ -339,20 +339,42 @@ export function TideApp() {
     saveVolume(vol);
   }, []);
 
+  // Register lightweight PWA service worker for standalone app install
+  useEffect(() => {
+    if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+  }, []);
+
   // Media Session API for lock screen & hardware media keys
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
     if (!currentTrack) return;
+
+    const activeCustomPlaylist = playlists.find((p) => p.id === activeFilter);
+    const artworkSrc =
+      activeCustomPlaylist?.coverImage ||
+      `${window.location.origin}/icons/betimusic-512.png`;
+
     navigator.mediaSession.metadata = new MediaMetadata({
       title: currentTrack.title,
       artist: currentTrack.artist,
-      album: "BetiMusic Personal Library",
+      album: activeCustomPlaylist?.name || "BetiMusic",
+      artwork: [
+        {
+          src: artworkSrc,
+          sizes: "512x512",
+          type: artworkSrc.startsWith("data:image/jpeg")
+            ? "image/jpeg"
+            : "image/png",
+        },
+      ],
     });
     navigator.mediaSession.setActionHandler("play", togglePlay);
     navigator.mediaSession.setActionHandler("pause", togglePlay);
     navigator.mediaSession.setActionHandler("previoustrack", playPrev);
     navigator.mediaSession.setActionHandler("nexttrack", playNext);
-  }, [currentTrack, togglePlay, playPrev, playNext]);
+  }, [currentTrack, playlists, activeFilter, togglePlay, playPrev, playNext]);
 
   // Global keyboard shortcuts
   useEffect(() => {
