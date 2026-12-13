@@ -724,12 +724,12 @@ export function TideApp() {
         aria-hidden="true"
       />
 
-      <div className="relative z-10 min-h-dvh flex flex-col lg:flex-row max-w-[1320px] mx-auto">
+      <div className="relative z-10 min-h-dvh lg:h-dvh lg:overflow-hidden flex flex-col lg:flex-row max-w-[1320px] mx-auto">
         {/* ==================== DESKTOP SLIM LEFT RAIL & CLEAN MOBILE HEADER ==================== */}
         <aside
-          className="lg:w-60 shrink-0 lg:min-h-dvh lg:border-r border-[var(--hairline)] lg:bg-[var(--sidebar-bg)] px-4 sm:px-6 lg:px-5 pt-4 pb-1 lg:py-5 flex flex-col justify-between gap-4"
+          className="lg:w-60 shrink-0 lg:h-dvh lg:overflow-hidden lg:border-r border-[var(--hairline)] lg:bg-[var(--sidebar-bg)] px-4 sm:px-6 lg:px-5 pt-4 pb-1 lg:py-5 flex flex-col justify-between gap-4"
         >
-          <div>
+          <div className="flex flex-col min-h-0 flex-1">
             <div className="flex items-center justify-between gap-2 lg:pb-5 lg:border-b border-[var(--hairline)]">
               <div className="flex items-center gap-3">
                 <span
@@ -799,8 +799,8 @@ export function TideApp() {
             </nav>
 
             {/* Desktop Custom Playlists */}
-            <div className="hidden lg:block mt-7 pt-5 border-t border-[var(--hairline)]">
-              <div className="flex items-center justify-between px-2 mb-2">
+            <div className="hidden lg:flex lg:flex-col min-h-0 flex-1 mt-6 pt-5 border-t border-[var(--hairline)]">
+              <div className="flex items-center justify-between px-2 mb-2 shrink-0">
                 <span className="text-xs font-semibold text-[var(--text-secondary)]">
                   Playlists
                 </span>
@@ -816,7 +816,7 @@ export function TideApp() {
                   +
                 </button>
               </div>
-              <ul className="space-y-1" role="list">
+              <ul className="space-y-1 overflow-y-auto shelf-scroll pr-0.5 flex-1 min-h-0" role="list">
                 {playlists.map((p) => {
                   const active = activeFilter === p.id;
                   const count = getTracksForFilter(p.id).length;
@@ -890,7 +890,7 @@ export function TideApp() {
         </aside>
 
         {/* ==================== OPEN MAIN CANVAS ==================== */}
-        <main className="flex-1 min-w-0 px-4 sm:px-8 py-4 pt-4 lg:pt-20 pb-36 lg:pb-16 flex flex-col gap-7">
+        <main className="flex-1 min-w-0 lg:h-dvh lg:overflow-hidden px-4 sm:px-8 py-4 pt-4 lg:pt-20 pb-36 lg:pb-5 flex flex-col gap-6">
           {/* Minimal Modern Header */}
           <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-baseline gap-3 min-w-0">
@@ -1071,8 +1071,8 @@ export function TideApp() {
 
           {/* Tracklist Section with Loading, Error, Setup, and Empty States (R-27) */}
           {activeNav !== "playlists" && (
-          <section ref={tracklistTopRef} aria-label="Tracklist" className="flex-1 flex flex-col scroll-mt-20">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-2 border-b border-[var(--hairline)]">
+          <section ref={tracklistTopRef} aria-label="Tracklist" className="flex-1 min-h-0 flex flex-col scroll-mt-20">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-2 border-b border-[var(--hairline)] shrink-0">
               <div className="flex items-baseline gap-2.5 min-w-0">
                 <h2 className="heading-tight text-lg font-bold text-[var(--text-primary)] truncate">
                   {activeListTitle}
@@ -1243,7 +1243,7 @@ export function TideApp() {
               </div>
             ) : (
               <>
-              <ul className="divide-y divide-[var(--hairline)]" role="list">
+              <ul className="divide-y divide-[var(--hairline)] lg:flex-1 lg:min-h-0 lg:overflow-y-auto shelf-scroll lg:pr-1" role="list">
                 {paginatedTracks.map((track, idx) => {
                   const active = currentTrack?.id === track.id;
                   const isFav = favorites.includes(track.id);
@@ -1322,7 +1322,7 @@ export function TideApp() {
               {totalPages > 1 && (
                 <nav
                   aria-label="Tracklist pagination"
-                  className="mt-5 pt-4 border-t border-[var(--hairline)] flex flex-wrap items-center justify-between gap-3"
+                  className="shrink-0 mt-3 pt-3 border-t border-[var(--hairline)] flex flex-wrap items-center justify-between gap-3"
                 >
                   <span className="text-xs font-medium text-[var(--text-secondary)] tabular-nums">
                     Showing {pageStartIdx + 1}-{Math.min(pageStartIdx + TRACKS_PER_PAGE, visibleTracks.length)} of {visibleTracks.length}
