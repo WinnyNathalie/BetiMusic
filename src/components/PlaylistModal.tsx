@@ -274,3 +274,154 @@ export function AssignTrackModal({
     </div>
   );
 }
+
+interface AddSongsToPlaylistModalProps {
+  playlist: CustomPlaylist | null;
+  allTracks: DriveTrack[];
+  onClose: () => void;
+  onToggleTrackInPlaylist: (playlistId: string, trackId: string) => void;
+}
+
+export function AddSongsToPlaylistModal({
+  playlist,
+  allTracks,
+  onClose,
+  onToggleTrackInPlaylist,
+}: AddSongsToPlaylistModalProps) {
+  const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    if (playlist) setQuery("");
+  }, [playlist]);
+
+  useEffect(() => {
+    if (!playlist) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [playlist, onClose]);
+
+  if (!playlist) return null;
+
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? allTracks.filter(
+        (t) =>
+          t.title.toLowerCase().includes(q) ||
+          t.artist.toLowerCase().includes(q)
+      )
+    : allTracks;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="add-songs-modal-title"
+      className="fixed inset-0 z-50 bg-[#050A12]/65 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div className="modal-glass rounded-3xl p-5 sm:p-6 w-full max-w-md flex flex-col max-h-[82dvh]">
+        <div className="flex items-center justify-between pb-3 border-b border-[var(--hairline)]">
+          <div className="min-w-0 pr-2">
+            <h2
+              id="add-songs-modal-title"
+              className="heading-tight text-base font-bold text-[var(--text-primary)] truncate"
+            >
+              Add Songs to {playlist.name}
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {playlist.trackIds.length} selected
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="min-h-[36px] min-w-[36px] rounded-xl text-sm font-bold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+          >
+            &times;
+          </button>
+        </div>
+
+        <div className="mt-3">
+          <label htmlFor="add-songs-search" className="sr-only">
+            Filter songs
+          </label>
+          <input
+            id="add-songs-search"
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search songs or artist..."
+            autoFocus
+            className="w-full min-h-[42px] px-3.5 rounded-xl subtle-btn text-sm placeholder:text-[var(--text-secondary)]"
+          />
+        </div>
+
+        <ul className="mt-3 flex-1 overflow-y-auto space-y-1.5 pr-0.5" role="list">
+          {filtered.length === 0 ? (
+            <li className="py-8 text-center text-xs text-[var(--text-secondary)]">
+              {allTracks.length === 0
+                ? "No tracks synced from Google Drive yet."
+                : `No songs match "${query}".`}
+            </li>
+          ) : (
+            filtered.map((t) => {
+              const included = playlist.trackIds.includes(t.id);
+              return (
+                <li key={t.id}>
+                  <button
+                    type="button"
+                    onClick={() => onToggleTrackInPlaylist(playlist.id, t.id)}
+                    style={
+                      included
+                        ? {
+                            borderColor: "var(--nav-active-bg)",
+                            backgroundColor: "var(--surface-hover)",
+                          }
+                        : undefined
+                    }
+                    className="w-full min-h-[48px] px-3 py-1.5 rounded-xl subtle-btn text-left flex items-center justify-between gap-3 transition-colors"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-[var(--text-primary)] truncate">
+                        {t.title}
+                      </span>
+                      <span className="block text-xs text-[var(--text-secondary)] truncate">
+                        {t.artist}
+                      </span>
+                    </span>
+                    <span
+                      className={`text-xs font-bold shrink-0 px-2.5 py-1 rounded-lg ${
+                        included
+                          ? "bg-[#6F9FC8]/20 text-[#6F9FC8]"
+                          : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {included ? "Added" : "+ Add"}
+                    </span>
+                  </button>
+                </li>
+              );
+            })
+          )}
+        </ul>
+
+        <div className="pt-3 mt-3 border-t border-[var(--hairline)] flex justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            style={{
+              backgroundColor: "var(--nav-active-bg)",
+              color: "var(--nav-active-text)",
+            }}
+            className="min-h-[42px] px-5 rounded-xl text-xs font-bold hover:opacity-90"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

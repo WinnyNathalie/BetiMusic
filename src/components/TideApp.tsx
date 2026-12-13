@@ -32,11 +32,15 @@ import {
   TracksIcon,
 } from "./Icons";
 import { PinGate } from "./PinGate";
-import { AssignTrackModal, PlaylistEditorModal } from "./PlaylistModal";
+import {
+  AddSongsToPlaylistModal,
+  AssignTrackModal,
+  PlaylistEditorModal,
+} from "./PlaylistModal";
 import { PlaylistShelf, type ShelfPlaylistItem } from "./PlaylistShelf";
 import { SettingsModal } from "./SettingsModal";
 
-type NavKey = "home" | "all" | "fav";
+type NavKey = "home" | "all" | "fav" | "playlists";
 
 function formatFileSize(bytes?: number): string {
   if (!bytes || bytes <= 0) return "";
@@ -72,6 +76,7 @@ export function TideApp() {
   const [playlistModalOpen, setPlaylistModalOpen] = useState(false);
   const [editingPlaylist, setEditingPlaylist] = useState<CustomPlaylist | null>(null);
   const [assigningTrack, setAssigningTrack] = useState<DriveTrack | null>(null);
+  const [addingSongsPlaylistId, setAddingSongsPlaylistId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   // Audio playback state
@@ -364,7 +369,7 @@ export function TideApp() {
         handleSeek(Math.min(duration, currentTime + 5));
       } else if (e.key === "ArrowLeft" && !inInput && audioRef.current) {
         handleSeek(Math.max(0, currentTime - 5));
-      } else if (e.key === "Escape" && expandedPlaylistId && !playlistModalOpen && !assigningTrack && !settingsOpen) {
+      } else if (e.key === "Escape" && expandedPlaylistId && !playlistModalOpen && !assigningTrack && !settingsOpen && !addingSongsPlaylistId) {
         setExpandedPlaylistId(null);
         setActiveFilter("all");
       }
@@ -381,6 +386,7 @@ export function TideApp() {
     playlistModalOpen,
     assigningTrack,
     settingsOpen,
+    addingSongsPlaylistId,
   ]);
 
   // Playlist & Favorites mutations
@@ -506,6 +512,8 @@ export function TideApp() {
     } else if (nav === "fav") {
       setActiveFilter("fav");
       setExpandedPlaylistId(null);
+    } else if (nav === "playlists") {
+      setExpandedPlaylistId(null);
     } else {
       setActiveFilter(expandedPlaylistId || "all");
     }
@@ -533,7 +541,18 @@ export function TideApp() {
             Loading BetiMusic...
           </p>
         </main>
-        <SettingsModal
+        <AddSongsToPlaylistModal
+        playlist={
+          addingSongsPlaylistId
+            ? playlists.find((p) => p.id === addingSongsPlaylistId) || null
+            : null
+        }
+        allTracks={tracks}
+        onClose={() => setAddingSongsPlaylistId(null)}
+        onToggleTrackInPlaylist={toggleTrackInPlaylist}
+      />
+
+      <SettingsModal
         open={settingsOpen}
         theme={theme}
         loadingTracks={loadingTracks}
@@ -553,7 +572,18 @@ export function TideApp() {
       <>
         <BackdropTexture />
         <PinGate pinLength={pinLength} onUnlocked={() => setUnlocked(true)} />
-        <SettingsModal
+        <AddSongsToPlaylistModal
+        playlist={
+          addingSongsPlaylistId
+            ? playlists.find((p) => p.id === addingSongsPlaylistId) || null
+            : null
+        }
+        allTracks={tracks}
+        onClose={() => setAddingSongsPlaylistId(null)}
+        onToggleTrackInPlaylist={toggleTrackInPlaylist}
+      />
+
+      <SettingsModal
         open={settingsOpen}
         theme={theme}
         loadingTracks={loadingTracks}
@@ -775,6 +805,8 @@ export function TideApp() {
                   ? "Home"
                   : activeNav === "fav"
                   ? "Favorites"
+                  : activeNav === "playlists"
+                  ? "Playlists"
                   : "All Tracks"}
               </h1>
               <span
@@ -845,9 +877,95 @@ export function TideApp() {
             />
           )}
 
+          {/* Dedicated Playlists Directory View (mobile Playlists tab) */}
+          {activeNav === "playlists" && (
+            <section aria-label="Manage playlists" className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="heading-tight text-base font-bold text-[var(--text-secondary)]">
+                  Your Playlists ({playlists.length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingPlaylist(null);
+                    setPlaylistModalOpen(true);
+                  }}
+                  style={{
+                    backgroundColor: "var(--nav-active-bg)",
+                    color: "var(--nav-active-text)",
+                  }}
+                  className="min-h-[40px] px-4 rounded-xl text-xs font-bold"
+                >
+                  + New Playlist
+                </button>
+              </div>
+
+              {playlists.length === 0 ? (
+                <div className="py-10 text-center text-sm text-[var(--text-secondary)]">
+                  No playlists yet. Tap + New Playlist to create one.
+                </div>
+              ) : (
+                <ul className="space-y-2.5" role="list">
+                  {playlists.map((pl) => {
+                    const count = getTracksForFilter(pl.id).length;
+                    const spec = JACKET_THEMES[pl.theme] || JACKET_THEMES.dune;
+                    return (
+                      <li
+                        key={pl.id}
+                        className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-3.5 flex items-center justify-between gap-3"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleOpenPlaylist(pl.id)}
+                          className="min-h-[44px] flex-1 min-w-0 text-left flex items-center gap-3"
+                        >
+                          <span
+                            className="w-10 h-10 rounded-xl shrink-0 border border-white/20 shadow-sm"
+                            style={{ background: spec.bg }}
+                            aria-hidden="true"
+                          />
+                          <span className="min-w-0">
+                            <span className="block text-sm font-bold text-[var(--text-primary)] truncate">
+                              {pl.name}
+                            </span>
+                            <span className="block text-xs text-[var(--text-secondary)]">
+                              {count} {count === 1 ? "track" : "tracks"}
+                            </span>
+                          </span>
+                        </button>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setAddingSongsPlaylistId(pl.id)}
+                            className="min-h-[38px] px-3 rounded-xl subtle-btn text-xs font-bold"
+                          >
+                            + Songs
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPlaylist(pl);
+                              setPlaylistModalOpen(true);
+                            }}
+                            aria-label={`Edit playlist ${pl.name}`}
+                            className="min-h-[38px] px-2.5 rounded-xl subtle-btn text-xs font-bold"
+                          >
+                            Edit
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          )}
+
           {/* Tracklist Section with Loading, Error, Setup, and Empty States (R-27) */}
+          {activeNav !== "playlists" && (
           <section aria-label="Tracklist" className="flex-1 flex flex-col">
-            <div className="flex items-center justify-between gap-2 pb-3 mb-2 border-b border-[var(--hairline)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-2 border-b border-[var(--hairline)]">
               <div className="flex items-baseline gap-2.5 min-w-0">
                 <h2 className="heading-tight text-lg font-bold text-[var(--text-primary)] truncate">
                   {activeListTitle}
@@ -859,17 +977,30 @@ export function TideApp() {
               </div>
 
               {playlists.some((p) => p.id === activeFilter) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const found = playlists.find((p) => p.id === activeFilter) || null;
-                    setEditingPlaylist(found);
-                    setPlaylistModalOpen(true);
-                  }}
-                  className="min-h-[36px] px-3 rounded-xl subtle-btn text-xs font-semibold shrink-0"
-                >
-                  Edit Playlist
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setAddingSongsPlaylistId(activeFilter)}
+                    style={{
+                      backgroundColor: "var(--nav-active-bg)",
+                      color: "var(--nav-active-text)",
+                    }}
+                    className="min-h-[36px] px-3 rounded-xl text-xs font-bold"
+                  >
+                    + Add Songs
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const found = playlists.find((p) => p.id === activeFilter) || null;
+                      setEditingPlaylist(found);
+                      setPlaylistModalOpen(true);
+                    }}
+                    className="min-h-[36px] px-3 rounded-xl subtle-btn text-xs font-semibold"
+                  >
+                    Edit
+                  </button>
+                </div>
               )}
             </div>
 
@@ -953,9 +1084,22 @@ export function TideApp() {
                     : activeFilter === "fav"
                     ? "Tap the heart button on any track to save it here."
                     : activeFilter !== "all"
-                    ? "Use the + button on any track in All Tracks to add songs here."
+                    ? "Add songs directly from your Drive library."
                     : "Upload MP3 or M4A files to your Google Drive folder and click Sync."}
                 </p>
+                {!searchQuery && playlists.some((p) => p.id === activeFilter) && (
+                  <button
+                    type="button"
+                    onClick={() => setAddingSongsPlaylistId(activeFilter)}
+                    style={{
+                      backgroundColor: "var(--nav-active-bg)",
+                      color: "var(--nav-active-text)",
+                    }}
+                    className="mt-2 min-h-[42px] px-4 rounded-xl text-xs font-bold"
+                  >
+                    + Add Songs
+                  </button>
+                )}
               </div>
             ) : (
               <ul className="divide-y divide-[var(--hairline)]" role="list">
@@ -1034,6 +1178,7 @@ export function TideApp() {
               </ul>
             )}
           </section>
+          )}
         </main>
       </div>
 
@@ -1070,16 +1215,17 @@ export function TideApp() {
 
         <button
           type="button"
-          onClick={() => {
-            setEditingPlaylist(null);
-            setPlaylistModalOpen(true);
+          onClick={() => handleNavSelect("playlists")}
+          aria-current={activeNav === "playlists" ? "page" : undefined}
+          className="min-h-[48px] min-w-[64px] px-3 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold"
+          style={{
+            color: activeNav === "playlists" ? "#6F9FC8" : "var(--text-secondary)",
           }}
-          className="min-h-[48px] min-w-[64px] px-3 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-[var(--text-secondary)]"
         >
           <span className="text-base leading-none font-bold" aria-hidden="true">
             +
           </span>
-          <span>Playlist</span>
+          <span>Playlists</span>
         </button>
       </nav>
 
@@ -1129,6 +1275,17 @@ export function TideApp() {
           setPlaylistModalOpen(true);
         }}
       />
+      <AddSongsToPlaylistModal
+        playlist={
+          addingSongsPlaylistId
+            ? playlists.find((p) => p.id === addingSongsPlaylistId) || null
+            : null
+        }
+        allTracks={tracks}
+        onClose={() => setAddingSongsPlaylistId(null)}
+        onToggleTrackInPlaylist={toggleTrackInPlaylist}
+      />
+
       <SettingsModal
         open={settingsOpen}
         theme={theme}
