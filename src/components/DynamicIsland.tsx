@@ -101,26 +101,43 @@ export function DynamicIsland({
     dockSide: "left" | "right" | null;
   } | null>(null);
 
+  const clampPoint = useCallback((x: number, y: number, elWidth: number, elHeight: number) => {
+    const pad = 12;
+    const isMobile = window.innerWidth < 1024;
+    const bottomReserve = isMobile ? 76 : pad;
+    const maxX = Math.max(pad, window.innerWidth - elWidth - pad);
+    const maxY = Math.max(pad, window.innerHeight - elHeight - bottomReserve);
+    return {
+      x: Math.min(Math.max(pad, x), maxX),
+      y: Math.min(Math.max(pad, y), maxY),
+    };
+  }, []);
+
   useEffect(() => {
     const saved = loadIslandPos();
     if (saved) {
-      setCoords({ x: saved.x, y: saved.y });
+      // On mobile, use the clean default position above bottom nav rather than desktop-saved coords
+      if (window.innerWidth >= 1024) {
+        const clamped = clampPoint(saved.x, saved.y, 360, 56);
+        setCoords(clamped);
+      }
       if (saved.hiddenSide) setHiddenSide(saved.hiddenSide);
     }
-  }, []);
+  }, [clampPoint]);
 
   const clampCoords = useCallback(() => {
     const el = islandRef.current;
     if (!el) return;
+    if (window.innerWidth < 1024) {
+      setCoords(null);
+      return;
+    }
     setCoords((prev) => {
       if (!prev) return null;
       const r = el.getBoundingClientRect();
-      const pad = 12;
-      const nx = Math.min(Math.max(pad, prev.x), Math.max(pad, window.innerWidth - r.width - pad));
-      const ny = Math.min(Math.max(pad, prev.y), Math.max(pad, window.innerHeight - r.height - pad));
-      return { x: nx, y: ny };
+      return clampPoint(prev.x, prev.y, r.width, r.height);
     });
-  }, []);
+  }, [clampPoint]);
 
   useEffect(() => {
     window.addEventListener("resize", clampCoords);
@@ -178,7 +195,11 @@ export function DynamicIsland({
 
       const r = el.getBoundingClientRect();
       const rawX = drag.ox + dx;
-      const nextY = Math.min(Math.max(12, drag.oy + dy), window.innerHeight - r.height - 12);
+      const bottomReserve = window.innerWidth < 1024 ? 76 : 12;
+      const nextY = Math.min(
+        Math.max(12, drag.oy + dy),
+        Math.max(12, window.innerHeight - r.height - bottomReserve)
+      );
 
       if (mode === "hidden") {
         const x = hiddenSide === "left" ? 0 : window.innerWidth - r.width;

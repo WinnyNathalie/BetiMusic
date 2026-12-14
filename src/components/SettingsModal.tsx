@@ -8,11 +8,10 @@ interface SettingsModalProps {
   open: boolean;
   theme: PageThemeKey;
   loadingTracks: boolean;
+  cloudSyncEnabled: boolean;
   onClose: () => void;
   onSelectTheme: (theme: PageThemeKey) => void;
   onSync: () => void;
-  onExportBackup: () => void;
-  onImportBackupClick: () => void;
   onLock: () => void;
 }
 
@@ -20,11 +19,10 @@ export function SettingsModal({
   open,
   theme,
   loadingTracks,
+  cloudSyncEnabled,
   onClose,
   onSelectTheme,
   onSync,
-  onExportBackup,
-  onImportBackupClick,
   onLock,
 }: SettingsModalProps) {
   useEffect(() => {
@@ -106,11 +104,16 @@ export function SettingsModal({
           </div>
         </div>
 
-        {/* Library & Backup */}
+        {/* Google Drive Sync */}
         <div className="pt-3 border-t border-[var(--hairline)] space-y-2">
-          <span className="block text-xs font-semibold text-[var(--text-secondary)]">
-            Library &amp; Backup
-          </span>
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-[var(--text-secondary)]">
+              Google Drive
+            </span>
+            <span className="text-[11px] font-semibold text-[#6F9FC8]">
+              {cloudSyncEnabled ? "Auto-Sync Active" : "Local Storage"}
+            </span>
+          </div>
           <button
             type="button"
             disabled={loadingTracks}
@@ -120,25 +123,9 @@ export function SettingsModal({
             }}
             className="w-full min-h-[44px] px-3.5 rounded-xl subtle-btn text-xs font-semibold flex items-center justify-between"
           >
-            <span>Sync Google Drive</span>
+            <span>Refresh Drive Library</span>
             <SyncIcon size={14} />
           </button>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={onExportBackup}
-              className="min-h-[42px] px-3 rounded-xl subtle-btn text-xs font-semibold"
-            >
-              Export JSON
-            </button>
-            <button
-              type="button"
-              onClick={onImportBackupClick}
-              className="min-h-[42px] px-3 rounded-xl subtle-btn text-xs font-semibold"
-            >
-              Restore JSON
-            </button>
-          </div>
         </div>
 
         {/* Security */}

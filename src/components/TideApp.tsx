@@ -9,12 +9,10 @@ import {
   type PageThemeKey,
 } from "@/types/music";
 import {
-  createBackupJson,
   loadFavorites,
   loadPlaylists,
   loadTheme,
   loadVolume,
-  parseBackupJson,
   saveFavorites,
   savePlaylists,
   saveTheme,
@@ -71,9 +69,12 @@ export function TideApp() {
   const [loadingTracks, setLoadingTracks] = useState(false);
   const [tracksError, setTracksError] = useState("");
 
-  // Local user organization
+  // Local & Cloud user organization
   const [favorites, setFavorites] = useState<string[]>([]);
   const [playlists, setPlaylists] = useState<CustomPlaylist[]>([]);
+  const [cloudSyncEnabled, setCloudSyncEnabled] = useState(false);
+  const cloudHydratedRef = useRef(false);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Modals
   const [playlistModalOpen, setPlaylistModalOpen] = useState(false);
@@ -100,7 +101,6 @@ export function TideApp() {
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const importInputRef = useRef<HTMLInputElement | null>(null);
   const tracklistTopRef = useRef<HTMLElement | null>(null);
 
   // Hydrate persisted client preferences
@@ -112,6 +112,9 @@ export function TideApp() {
     setPlaylists(loadPlaylists());
     setVolume(loadVolume());
     setPipSupported(isDocumentPipSupported());
+    if (window.innerWidth < 1024) {
+      setActiveNav("all");
+    }
   }, []);
 
   useEffect(() => {
@@ -193,11 +196,82 @@ export function TideApp() {
     }
   }, []);
 
+  const pushLibraryToCloud = useCallback(
+    (nextFavs: string[], nextPlaylists: CustomPlaylist[]) => {
+      if (!cloudSyncEnabled || !cloudHydratedRef.current) return;
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(async () => {
+        setStatusMsg("Saving to Drive...");
+        try {
+          const res = await fetch("/api/library", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              favorites: nextFavs,
+              playlists: nextPlaylists,
+            }),
+          });
+          if (res.ok) {
+            setStatusMsg("Saved to Drive");
+            setTimeout(() => setStatusMsg(""), 2000);
+          } else {
+            setStatusMsg("Drive save failed");
+            setTimeout(() => setStatusMsg(""), 3000);
+          }
+        } catch {
+          setStatusMsg("Drive save failed");
+          setTimeout(() => setStatusMsg(""), 3000);
+        }
+      }, 650);
+    },
+    [cloudSyncEnabled]
+  );
+
+  const loadCloudLibrary = useCallback(async () => {
+    try {
+      const res = await fetch("/api/library", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        cloudEnabled?: boolean;
+        library?: {
+          favorites: string[];
+          playlists: CustomPlaylist[];
+        } | null;
+      };
+      const enabled = Boolean(data.cloudEnabled);
+      setCloudSyncEnabled(enabled);
+      if (enabled) {
+        if (data.library) {
+          setFavorites(data.library.favorites);
+          saveFavorites(data.library.favorites);
+          setPlaylists(data.library.playlists);
+          savePlaylists(data.library.playlists);
+        } else {
+          // Seed Drive JSON with existing local playlists/favorites on first run
+          const localFavs = loadFavorites();
+          const localPls = loadPlaylists();
+          await fetch("/api/library", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              favorites: localFavs,
+              playlists: localPls,
+            }),
+          });
+        }
+        cloudHydratedRef.current = true;
+      }
+    } catch {
+      // Fall back silently to localStorage
+    }
+  }, []);
+
   useEffect(() => {
     if (unlocked) {
       void syncDriveTracks();
+      void loadCloudLibrary();
     }
-  }, [unlocked, syncDriveTracks]);
+  }, [unlocked, syncDriveTracks, loadCloudLibrary]);
 
   // Keep <audio> element volume synced
   useEffect(() => {
@@ -464,15 +538,19 @@ export function TideApp() {
   ]);
 
   // Playlist & Favorites mutations
-  const toggleFavorite = useCallback((trackId: string) => {
-    setFavorites((prev) => {
-      const next = prev.includes(trackId)
-        ? prev.filter((id) => id !== trackId)
-        : [...prev, trackId];
-      saveFavorites(next);
-      return next;
-    });
-  }, []);
+  const toggleFavorite = useCallback(
+    (trackId: string) => {
+      setFavorites((prev) => {
+        const next = prev.includes(trackId)
+          ? prev.filter((id) => id !== trackId)
+          : [...prev, trackId];
+        saveFavorites(next);
+        pushLibraryToCloud(next, playlists);
+        return next;
+      });
+    },
+    [playlists, pushLibraryToCloud]
+  );
 
   const handleSavePlaylist = (
     name: string,
@@ -500,6 +578,7 @@ export function TideApp() {
         next = [...prev, newPl];
       }
       savePlaylists(next);
+      pushLibraryToCloud(favorites, next);
       return next;
     });
   };
@@ -508,6 +587,7 @@ export function TideApp() {
     setPlaylists((prev) => {
       const next = prev.filter((p) => p.id !== id);
       savePlaylists(next);
+      pushLibraryToCloud(favorites, next);
       return next;
     });
     if (expandedPlaylistId === id) setExpandedPlaylistId(null);
@@ -527,46 +607,9 @@ export function TideApp() {
         };
       });
       savePlaylists(next);
+      pushLibraryToCloud(favorites, next);
       return next;
     });
-  };
-
-  // Backup / Restore JSON
-  const handleExportBackup = () => {
-    const json = createBackupJson(favorites, playlists);
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `betimusic-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setStatusMsg("Backup downloaded");
-    setTimeout(() => setStatusMsg(""), 2200);
-  };
-
-  const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const { favorites: impFavs, playlists: impPls } = parseBackupJson(
-          String(reader.result || "")
-        );
-        setFavorites(impFavs);
-        saveFavorites(impFavs);
-        setPlaylists(impPls);
-        savePlaylists(impPls);
-        setStatusMsg("Backup restored");
-        setTimeout(() => setStatusMsg(""), 2500);
-      } catch {
-        setStatusMsg("Invalid backup file");
-        setTimeout(() => setStatusMsg(""), 3000);
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = "";
   };
 
   const handleSelectTheme = (next: PageThemeKey) => {
@@ -598,9 +641,10 @@ export function TideApp() {
   };
 
   const handleOpenPlaylist = (id: string) => {
-    setActiveNav("home");
+    const isMobile = typeof window !== "undefined" && window.innerWidth < 1024;
+    setActiveNav(isMobile ? "all" : "home");
     setActiveFilter(id);
-    setExpandedPlaylistId(id);
+    setExpandedPlaylistId(isMobile ? null : id);
   };
 
   const handlePlayAllInPlaylist = (id: string) => {
@@ -644,11 +688,13 @@ export function TideApp() {
         open={settingsOpen}
         theme={theme}
         loadingTracks={loadingTracks}
+        cloudSyncEnabled={cloudSyncEnabled}
         onClose={() => setSettingsOpen(false)}
         onSelectTheme={handleSelectTheme}
-        onSync={() => void syncDriveTracks()}
-        onExportBackup={handleExportBackup}
-        onImportBackupClick={() => importInputRef.current?.click()}
+        onSync={() => {
+          void syncDriveTracks();
+          void loadCloudLibrary();
+        }}
         onLock={() => void handleLock()}
       />
     </>
@@ -675,11 +721,13 @@ export function TideApp() {
         open={settingsOpen}
         theme={theme}
         loadingTracks={loadingTracks}
+        cloudSyncEnabled={cloudSyncEnabled}
         onClose={() => setSettingsOpen(false)}
         onSelectTheme={handleSelectTheme}
-        onSync={() => void syncDriveTracks()}
-        onExportBackup={handleExportBackup}
-        onImportBackupClick={() => importInputRef.current?.click()}
+        onSync={() => {
+          void syncDriveTracks();
+          void loadCloudLibrary();
+        }}
         onLock={() => void handleLock()}
       />
     </>
@@ -706,16 +754,6 @@ export function TideApp() {
             playNext();
           }
         }}
-      />
-
-      {/* Hidden File Input for JSON Restore */}
-      <input
-        ref={importInputRef}
-        type="file"
-        accept="application/json,.json"
-        onChange={handleImportBackup}
-        className="hidden"
-        aria-hidden="true"
       />
 
       <div className="relative z-10 min-h-dvh lg:h-dvh lg:overflow-hidden flex flex-col lg:flex-row max-w-[1320px] mx-auto">
@@ -850,36 +888,21 @@ export function TideApp() {
             </div>
           </div>
 
-          {/* Desktop Footer: Drive Sync + Backup/Restore */}
-          <div className="hidden lg:flex flex-col gap-2 pt-4 border-t border-[var(--hairline)]">
-            <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-              <span>Google Drive</span>
-              <button
-                type="button"
-                disabled={loadingTracks}
-                onClick={() => void syncDriveTracks()}
-                className="min-h-[34px] px-2.5 rounded-lg subtle-btn font-semibold transition-colors inline-flex items-center gap-1.5"
-              >
-                <SyncIcon size={12} />
-                Sync
-              </button>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleExportBackup}
-                className="flex-1 min-h-[34px] rounded-lg subtle-btn text-[11px] font-semibold"
-              >
-                Backup
-              </button>
-              <button
-                type="button"
-                onClick={() => importInputRef.current?.click()}
-                className="flex-1 min-h-[34px] rounded-lg subtle-btn text-[11px] font-semibold"
-              >
-                Restore
-              </button>
-            </div>
+          {/* Desktop Footer: Drive Refresh */}
+          <div className="hidden lg:flex items-center justify-between pt-4 border-t border-[var(--hairline)] text-xs text-[var(--text-secondary)]">
+            <span>{cloudSyncEnabled ? "Drive Synced" : "Google Drive"}</span>
+            <button
+              type="button"
+              disabled={loadingTracks}
+              onClick={() => {
+                void syncDriveTracks();
+                void loadCloudLibrary();
+              }}
+              className="min-h-[34px] px-2.5 rounded-lg subtle-btn font-semibold transition-colors inline-flex items-center gap-1.5"
+            >
+              <SyncIcon size={12} />
+              Refresh
+            </button>
           </div>
         </aside>
 
@@ -1379,7 +1402,7 @@ export function TideApp() {
         </main>
       </div>
 
-      {/* ==================== MOBILE BOTTOM NAVIGATION (R-03) ==================== */}
+      {/* ==================== MOBILE BOTTOM NAVIGATION (3 CLEAN TABS, NO HOME) ==================== */}
       <nav
         aria-label="Mobile navigation"
         style={{ backgroundColor: "var(--mobile-bar-bg)" }}
@@ -1387,7 +1410,6 @@ export function TideApp() {
       >
         {(
           [
-            { id: "home", label: "Home", icon: <HomeIcon /> },
             { id: "all", label: "Tracks", icon: <TracksIcon /> },
             { id: "fav", label: "Favs", icon: <HeartIcon /> },
           ] as const
@@ -1399,7 +1421,7 @@ export function TideApp() {
               type="button"
               onClick={() => handleNavSelect(item.id)}
               aria-current={active ? "page" : undefined}
-              className="min-h-[48px] min-w-[64px] px-3 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold"
+              className="min-h-[48px] min-w-[76px] px-3 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold"
               style={{
                 color: active ? "#6F9FC8" : "var(--text-secondary)",
               }}
@@ -1414,7 +1436,7 @@ export function TideApp() {
           type="button"
           onClick={() => handleNavSelect("playlists")}
           aria-current={activeNav === "playlists" ? "page" : undefined}
-          className="min-h-[48px] min-w-[64px] px-3 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold"
+          className="min-h-[48px] min-w-[76px] px-3 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold"
           style={{
             color: activeNav === "playlists" ? "#6F9FC8" : "var(--text-secondary)",
           }}
@@ -1512,11 +1534,13 @@ export function TideApp() {
         open={settingsOpen}
         theme={theme}
         loadingTracks={loadingTracks}
+        cloudSyncEnabled={cloudSyncEnabled}
         onClose={() => setSettingsOpen(false)}
         onSelectTheme={handleSelectTheme}
-        onSync={() => void syncDriveTracks()}
-        onExportBackup={handleExportBackup}
-        onImportBackupClick={() => importInputRef.current?.click()}
+        onSync={() => {
+          void syncDriveTracks();
+          void loadCloudLibrary();
+        }}
         onLock={() => void handleLock()}
       />
     </>
