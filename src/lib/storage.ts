@@ -16,6 +16,8 @@ const KEY_SORT_MODE = "tide_sort_mode_v1";
 const KEY_LAST_PLAYED = "tide_last_played_v1";
 const KEY_AMBIENT_VOLUME = "tide_ambient_vol_v1";
 const KEY_OFFLINE_TRACKS = "tide_offline_tracks_v1";
+const KEY_LYRICS_OFFSETS = "tide_lyrics_offsets_v1";
+const KEY_LYRICS_PREFS = "tide_lyrics_prefs_v1";
 
 const DEFAULT_PLAYLISTS: CustomPlaylist[] = [
   {
@@ -240,6 +242,102 @@ export function saveOfflineTracksMeta(
 ): void {
   if (typeof window === "undefined") return;
   localStorage.setItem(KEY_OFFLINE_TRACKS, JSON.stringify(tracks));
+}
+
+export function loadLyricsOffset(trackId: string): number {
+  if (typeof window === "undefined" || !trackId) return 0;
+  try {
+    const raw = localStorage.getItem(KEY_LYRICS_OFFSETS);
+    if (!raw) return 0;
+    const map = JSON.parse(raw) as Record<string, number>;
+    const val = Number(map?.[trackId]);
+    return Number.isFinite(val) ? Math.max(-60, Math.min(60, val)) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export interface StoredLyricsPref {
+  offsetSec: number;
+  candidateId?: number;
+  query?: string;
+}
+
+export function loadLyricsPref(trackId: string): StoredLyricsPref {
+  if (typeof window === "undefined" || !trackId) return { offsetSec: 0 };
+  try {
+    const raw = localStorage.getItem(KEY_LYRICS_PREFS);
+    if (raw) {
+      const map = JSON.parse(raw) as Record<string, Partial<StoredLyricsPref>>;
+      const entry = map?.[trackId];
+      if (entry) {
+        const offset = Number(entry.offsetSec);
+        return {
+          offsetSec: Number.isFinite(offset)
+            ? Math.max(-60, Math.min(60, offset))
+            : 0,
+          candidateId:
+            typeof entry.candidateId === "number" ? entry.candidateId : undefined,
+          query:
+            typeof entry.query === "string" && entry.query.trim()
+              ? entry.query.trim()
+              : undefined,
+        };
+      }
+    }
+  } catch {
+    // Fall through to legacy offset key
+  }
+  return { offsetSec: loadLyricsOffset(trackId) };
+}
+
+export function saveLyricsPref(
+  trackId: string,
+  patch: Partial<StoredLyricsPref>
+): void {
+  if (typeof window === "undefined" || !trackId) return;
+  try {
+    const raw = localStorage.getItem(KEY_LYRICS_PREFS);
+    const map: Record<string, StoredLyricsPref> = raw ? JSON.parse(raw) : {};
+    const prev = map[trackId] || { offsetSec: loadLyricsOffset(trackId) };
+    const nextOffset =
+      typeof patch.offsetSec === "number" && Number.isFinite(patch.offsetSec)
+        ? Math.max(-60, Math.min(60, Math.round(patch.offsetSec * 10) / 10))
+        : prev.offsetSec;
+
+    const next: StoredLyricsPref = {
+      offsetSec: nextOffset,
+      candidateId:
+        "candidateId" in patch ? patch.candidateId : prev.candidateId,
+      query: "query" in patch ? patch.query : prev.query,
+    };
+
+    if (next.offsetSec === 0 && !next.candidateId && !next.query) {
+      delete map[trackId];
+    } else {
+      map[trackId] = next;
+    }
+    localStorage.setItem(KEY_LYRICS_PREFS, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function saveLyricsOffset(trackId: string, offsetSec: number): void {
+  if (typeof window === "undefined" || !trackId) return;
+  try {
+    const raw = localStorage.getItem(KEY_LYRICS_OFFSETS);
+    const map: Record<string, number> = raw ? JSON.parse(raw) : {};
+    const rounded = Math.round(offsetSec * 10) / 10;
+    if (rounded === 0) {
+      delete map[trackId];
+    } else {
+      map[trackId] = Math.max(-60, Math.min(60, rounded));
+    }
+    localStorage.setItem(KEY_LYRICS_OFFSETS, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 export function createBackupJson(

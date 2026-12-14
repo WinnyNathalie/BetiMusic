@@ -5,6 +5,9 @@ class AmbientAudioEngine {
   private masterGain: GainNode | null = null;
   private activeNodes: AudioNode[] = [];
   private activeSources: AudioScheduledSourceNode[] = [];
+  private rainBuffer: AudioBuffer | null = null;
+  private wavesBuffer: AudioBuffer | null = null;
+  private stopTimer: ReturnType<typeof setTimeout> | null = null;
   private mode: AmbientMode = "off";
   private volume = 0.25;
 
@@ -92,18 +95,24 @@ class AmbientAudioEngine {
       this.volume = Math.min(0.7, Math.max(0.02, nextVolume));
     }
 
+    if (this.stopTimer) {
+      clearTimeout(this.stopTimer);
+      this.stopTimer = null;
+    }
+
     if (nextMode === "off") {
       this.mode = "off";
       if (this.ctx && this.masterGain) {
         const now = this.ctx.currentTime;
         this.masterGain.gain.cancelScheduledValues(now);
         this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
-        this.masterGain.gain.linearRampToValueAtTime(0, now + 0.25);
-        setTimeout(() => {
+        this.masterGain.gain.linearRampToValueAtTime(0, now + 0.18);
+        this.stopTimer = setTimeout(() => {
+          this.stopTimer = null;
           if (this.mode === "off") {
             this.stopCurrentNodes();
           }
-        }, 280);
+        }, 200);
       } else {
         this.stopCurrentNodes();
       }
@@ -121,8 +130,11 @@ class AmbientAudioEngine {
     this.masterGain.gain.setValueAtTime(0, now);
 
     if (nextMode === "rain") {
+      if (!this.rainBuffer) {
+        this.rainBuffer = this.createPinkNoiseBuffer(ctx, 4);
+      }
       const source = ctx.createBufferSource();
-      source.buffer = this.createPinkNoiseBuffer(ctx, 4);
+      source.buffer = this.rainBuffer;
       source.loop = true;
 
       const lowpass = ctx.createBiquadFilter();
@@ -141,8 +153,11 @@ class AmbientAudioEngine {
       this.activeSources.push(source);
       this.activeNodes.push(highpass, lowpass);
     } else if (nextMode === "waves") {
+      if (!this.wavesBuffer) {
+        this.wavesBuffer = this.createBrownNoiseBuffer(ctx, 6);
+      }
       const source = ctx.createBufferSource();
-      source.buffer = this.createBrownNoiseBuffer(ctx, 6);
+      source.buffer = this.wavesBuffer;
       source.loop = true;
 
       const filter = ctx.createBiquadFilter();
@@ -196,6 +211,8 @@ class AmbientAudioEngine {
   public dispose(): void {
     this.mode = "off";
     this.stopCurrentNodes();
+    this.rainBuffer = null;
+    this.wavesBuffer = null;
     if (this.ctx) {
       void this.ctx.close().catch(() => {});
       this.ctx = null;

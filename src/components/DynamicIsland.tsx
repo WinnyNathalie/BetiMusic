@@ -21,6 +21,7 @@ import {
   VolumeIcon,
   WavesIcon,
 } from "./Icons";
+import { IslandLyricsPanel } from "./IslandLyricsPanel";
 
 type IslandMode = "compact" | "expanded" | "hidden";
 
@@ -49,8 +50,6 @@ interface DynamicIslandProps {
   pipSupported?: boolean;
   pipActive?: boolean;
   onTogglePip?: () => void;
-  lyricsOpen?: boolean;
-  onOpenLyrics?: () => void;
   ambientMode?: AmbientMode;
   ambientVolume?: number;
   onChangeAmbientMode?: (mode: AmbientMode) => void;
@@ -93,8 +92,6 @@ export function DynamicIsland({
   pipSupported = false,
   pipActive = false,
   onTogglePip,
-  lyricsOpen = false,
-  onOpenLyrics,
   ambientMode = "off",
   ambientVolume = 0.25,
   onChangeAmbientMode,
@@ -112,6 +109,7 @@ export function DynamicIsland({
   const [showQueue, setShowQueue] = useState(false);
   const [showSleepMenu, setShowSleepMenu] = useState(false);
   const [showAmbientMenu, setShowAmbientMenu] = useState(false);
+  const [showLyrics, setShowLyrics] = useState(false);
   const [lastNonZeroVol, setLastNonZeroVol] = useState(0.85);
 
   const islandRef = useRef<HTMLDivElement | null>(null);
@@ -173,7 +171,7 @@ export function DynamicIsland({
     if (mode === "hidden") return;
     const raf = window.requestAnimationFrame(() => clampCoords());
     return () => window.cancelAnimationFrame(raf);
-  }, [mode, showQueue, showSleepMenu, showAmbientMenu, clampCoords]);
+  }, [mode, showQueue, showSleepMenu, showAmbientMenu, showLyrics, clampCoords]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -186,6 +184,7 @@ export function DynamicIsland({
         setShowQueue(false);
         setShowSleepMenu(false);
         setShowAmbientMenu(false);
+        setShowLyrics(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -194,7 +193,11 @@ export function DynamicIsland({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
-    if (target.closest("input[type='range']")) return;
+    if (target.closest("input, select, textarea, a")) return;
+    // Let all buttons respond immediately without drag interference;
+    // in compact mode keep the title pill button draggable, in expanded mode drag via header/surface.
+    const btn = target.closest("button");
+    if (btn && !btn.dataset.dragHandle) return;
     const el = islandRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
@@ -278,6 +281,7 @@ export function DynamicIsland({
           setShowQueue(false);
           setShowSleepMenu(false);
           setShowAmbientMenu(false);
+          setShowLyrics(false);
           saveIslandPos({
             x: side === "left" ? 28 : Math.max(28, window.innerWidth - 384),
             y: Math.min(Math.max(56, drag.oy + (e.clientY - drag.sy)), window.innerHeight - 104),
@@ -358,6 +362,7 @@ export function DynamicIsland({
       >
         <button
           type="button"
+          data-drag-handle="true"
           onClick={restoreFromEdge}
           aria-label="Show Dynamic Island player"
           title="Show player (H)"
@@ -388,6 +393,7 @@ export function DynamicIsland({
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
+            data-drag-handle="true"
             onClick={() => {
               if (!suppressClickRef.current) setMode("expanded");
             }}
@@ -480,6 +486,7 @@ export function DynamicIsland({
                   setShowQueue(false);
                   setShowSleepMenu(false);
                   setShowAmbientMenu(false);
+                  setShowLyrics(false);
                 }}
                 aria-label="Collapse Dynamic Island"
                 className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 text-[var(--island-muted)] shrink-0"
@@ -611,26 +618,30 @@ export function DynamicIsland({
 
           {/* Optional Utilities Strip (Lyrics, Ambient, Offline Save, Sleep, Queue) */}
           <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-1">
-            {onOpenLyrics && (
-              <button
-                type="button"
-                disabled={!currentTrack}
-                onClick={onOpenLyrics}
-                aria-label="Open synced lyrics"
-                aria-pressed={lyricsOpen}
-                className="h-8 px-2 rounded-full flex items-center gap-1 hover:bg-white/10 text-[11px] font-semibold"
-                style={{ color: lyricsOpen ? "#6F9FC8" : "var(--island-muted)" }}
-              >
-                <LyricsIcon size={14} />
-                <span>Lyrics</span>
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={!currentTrack}
+              onClick={() => {
+                setShowLyrics((v) => !v);
+                setShowAmbientMenu(false);
+                setShowSleepMenu(false);
+                setShowQueue(false);
+              }}
+              aria-label="Toggle synced lyrics inside Dynamic Island"
+              aria-expanded={showLyrics}
+              className="h-8 px-2 rounded-full flex items-center gap-1 hover:bg-white/10 text-[11px] font-semibold"
+              style={{ color: showLyrics ? "#6F9FC8" : "var(--island-muted)" }}
+            >
+              <LyricsIcon size={14} />
+              <span>Lyrics</span>
+            </button>
 
             {onChangeAmbientMode && (
               <button
                 type="button"
                 onClick={() => {
                   setShowAmbientMenu((v) => !v);
+                  setShowLyrics(false);
                   setShowSleepMenu(false);
                   setShowQueue(false);
                 }}
@@ -679,6 +690,7 @@ export function DynamicIsland({
               type="button"
               onClick={() => {
                 setShowSleepMenu((v) => !v);
+                setShowLyrics(false);
                 setShowQueue(false);
                 setShowAmbientMenu(false);
               }}
@@ -701,6 +713,7 @@ export function DynamicIsland({
               type="button"
               onClick={() => {
                 setShowQueue((v) => !v);
+                setShowLyrics(false);
                 setShowSleepMenu(false);
                 setShowAmbientMenu(false);
               }}
@@ -712,6 +725,16 @@ export function DynamicIsland({
               <QueueIcon size={14} />
             </button>
           </div>
+
+          {/* Inline Synced Lyrics Inside Dynamic Island (Default Off) */}
+          {showLyrics && (
+            <IslandLyricsPanel
+              track={currentTrack}
+              currentTime={currentTime}
+              duration={duration}
+              onSeek={onSeek}
+            />
+          )}
 
           {/* Optional Ambient Layer Panel (Default Off) */}
           {showAmbientMenu && onChangeAmbientMode && (

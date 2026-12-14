@@ -39,7 +39,6 @@ import {
 import { BackdropTexture } from "./BackdropTexture";
 import { BetiMascot } from "./BetiMascot";
 import { DynamicIsland } from "./DynamicIsland";
-import { LyricsModal } from "./LyricsModal";
 import {
   isDocumentPipSupported,
   MiniPipPlayer,
@@ -109,7 +108,6 @@ export function TideApp() {
   const [assigningTrack, setAssigningTrack] = useState<DriveTrack | null>(null);
   const [addingSongsPlaylistId, setAddingSongsPlaylistId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [lyricsOpen, setLyricsOpen] = useState(false);
 
   // Optional Ambient Sound Layer (always defaults to OFF)
   const [ambientMode, setAmbientMode] = useState<AmbientMode>("off");
@@ -875,7 +873,7 @@ export function TideApp() {
         handleSeek(Math.min(duration, currentTime + 5));
       } else if (e.key === "ArrowLeft" && !inInput && audioRef.current) {
         handleSeek(Math.max(0, currentTime - 5));
-      } else if (e.key === "Escape" && expandedPlaylistId && !playlistModalOpen && !assigningTrack && !settingsOpen && !addingSongsPlaylistId && !lyricsOpen) {
+      } else if (e.key === "Escape" && expandedPlaylistId && !playlistModalOpen && !assigningTrack && !settingsOpen && !addingSongsPlaylistId) {
         setExpandedPlaylistId(null);
         setActiveFilter("all");
       }
@@ -893,7 +891,6 @@ export function TideApp() {
     assigningTrack,
     settingsOpen,
     addingSongsPlaylistId,
-    lyricsOpen,
   ]);
 
   // Playlist & Favorites mutations
@@ -982,7 +979,6 @@ export function TideApp() {
     setIsPlaying(false);
     setAmbientMode("off");
     ambientEngine.setMode("off");
-    setLyricsOpen(false);
     await fetch("/api/auth", { method: "DELETE" });
     setUnlocked(false);
   };
@@ -1046,14 +1042,6 @@ export function TideApp() {
         onToggleTrackInPlaylist={toggleTrackInPlaylist}
       />
 
-      <LyricsModal
-        open={lyricsOpen}
-        track={currentTrack}
-        currentTime={currentTime}
-        onSeek={handleSeek}
-        onClose={() => setLyricsOpen(false)}
-      />
-
       <SettingsModal
         open={settingsOpen}
         theme={theme}
@@ -1092,14 +1080,6 @@ export function TideApp() {
         allTracks={tracks}
         onClose={() => setAddingSongsPlaylistId(null)}
         onToggleTrackInPlaylist={toggleTrackInPlaylist}
-      />
-
-      <LyricsModal
-        open={lyricsOpen}
-        track={currentTrack}
-        currentTime={currentTime}
-        onSeek={handleSeek}
-        onClose={() => setLyricsOpen(false)}
       />
 
       <SettingsModal
@@ -1516,7 +1496,12 @@ export function TideApp() {
                         aria-label="Sort tracks"
                         value={sortMode}
                         onChange={(e) => handleSortChange(e.target.value as TrackSortKey)}
-                        className="appearance-none pl-3 pr-7 py-[9px] leading-4 rounded-xl subtle-btn text-xs font-semibold"
+                        style={{
+                          appearance: "none",
+                          WebkitAppearance: "none",
+                          MozAppearance: "none",
+                        }}
+                        className="pl-3 pr-7 py-[9px] leading-4 rounded-xl subtle-btn text-xs font-semibold"
                       >
                         <option
                           value="recent"
@@ -1952,8 +1937,6 @@ export function TideApp() {
         pipSupported={pipSupported}
         pipActive={Boolean(pipWindow)}
         onTogglePip={() => void handleTogglePip()}
-        lyricsOpen={lyricsOpen}
-        onOpenLyrics={() => setLyricsOpen((v) => !v)}
         ambientMode={ambientMode}
         ambientVolume={ambientVolume}
         onChangeAmbientMode={handleAmbientModeChange}
@@ -2014,14 +1997,6 @@ export function TideApp() {
         allTracks={tracks}
         onClose={() => setAddingSongsPlaylistId(null)}
         onToggleTrackInPlaylist={toggleTrackInPlaylist}
-      />
-
-      <LyricsModal
-        open={lyricsOpen}
-        track={currentTrack}
-        currentTime={currentTime}
-        onSeek={handleSeek}
-        onClose={() => setLyricsOpen(false)}
       />
 
       <SettingsModal
