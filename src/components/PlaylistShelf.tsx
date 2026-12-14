@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { JACKET_THEMES, type JacketThemeSpec } from "@/types/music";
+import { loadShelfCollapsed, saveShelfCollapsed } from "@/lib/storage";
 import { ChevronUpIcon, PlayIcon, ShuffleIcon } from "./Icons";
 import { CoastalRelief, VinylDisc } from "./VinylDisc";
 
@@ -38,10 +39,22 @@ export function PlaylistShelf({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [collapsed, setCollapsed] = useState(false);
 
+  useEffect(() => {
+    setCollapsed(loadShelfCollapsed());
+  }, []);
+
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      saveShelfCollapsed(next);
+      return next;
+    });
+  };
+
   const scrollShelf = (direction: -1 | 1) => {
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollBy({ left: direction * 250, behavior: "smooth" });
+    el.scrollBy({ left: direction * 190, behavior: "smooth" });
   };
 
   const expandedItem = expandedId
@@ -219,15 +232,15 @@ export function PlaylistShelf({
 
   return (
     <section aria-label="Playlist shelf" className="shrink-0">
-      <div className="flex items-center justify-between mb-2">
+      <div className="flex items-center justify-between mb-1.5">
         <button
           type="button"
-          onClick={() => setCollapsed((v) => !v)}
+          onClick={toggleCollapsed}
           aria-expanded={!collapsed}
           aria-controls="playlist-shelf-strip"
-          className="min-h-[38px] px-1 -ml-1 rounded-xl flex items-center gap-2 text-left hover:opacity-85 transition-opacity"
+          className="min-h-[36px] px-1 -ml-1 rounded-xl flex items-center gap-2 text-left hover:opacity-85 transition-opacity"
         >
-          <h2 className="heading-tight text-xl font-bold text-[var(--text-primary)]">
+          <h2 className="heading-tight text-lg font-bold text-[var(--text-primary)]">
             Playlists
           </h2>
           <span
@@ -266,18 +279,18 @@ export function PlaylistShelf({
         <div
           id="playlist-shelf-strip"
           ref={scrollRef}
-          className="shelf-grid shelf-scroll flex items-stretch gap-5 overflow-x-auto pb-3 pt-2 snap-x snap-mandatory"
+          className="shelf-grid shelf-scroll flex items-stretch gap-4 overflow-x-auto pb-2 pt-1 snap-x snap-mandatory"
         >
         {items.map((pl) => {
           const t = pl.theme;
           return (
-            <div key={pl.id} className="jacket-wrap w-[208px] shrink-0 snap-start">
+            <div key={pl.id} className="jacket-wrap w-[152px] shrink-0 snap-start">
               <VinylDisc labelColor={t.labelColor} />
               <button
                 type="button"
                 onClick={() => onOpenPlaylist(pl.id)}
                 style={{ background: t.bg, color: pl.coverImage ? "#FFFFFF" : t.text }}
-                className={`jacket-card aspect-square ${t.dark || pl.coverImage ? "on-dark" : ""} p-5 pl-6 flex flex-col justify-between`}
+                className={`jacket-card aspect-square ${t.dark || pl.coverImage ? "on-dark" : ""} p-3.5 pl-5 flex flex-col justify-between`}
               >
                 {pl.coverImage ? (
                   <>
@@ -318,13 +331,13 @@ export function PlaylistShelf({
                     />
                   </div>
                 ) : (
-                  <span className="h-[42px]" aria-hidden="true" />
+                  <span className="h-[32px]" aria-hidden="true" />
                 )}
-                <div className="relative z-10 mt-6">
-                  <span className="heading-tight block text-xl font-bold leading-tight truncate">
+                <div className="relative z-10 mt-3">
+                  <span className="heading-tight block text-base font-bold leading-tight truncate">
                     {pl.name}
                   </span>
-                  <span className="text-xs opacity-90 font-medium mt-1 block">
+                  <span className="text-[11px] opacity-90 font-medium mt-0.5 block">
                     {pl.trackCount} {pl.trackCount === 1 ? "track" : "tracks"}
                   </span>
                 </div>

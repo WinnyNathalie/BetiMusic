@@ -2,16 +2,23 @@
 
 import React, { useEffect } from "react";
 import { PAGE_THEMES, type PageThemeKey } from "@/types/music";
-import { LockIcon, SyncIcon } from "./Icons";
+import { DownloadIcon, LockIcon, SyncIcon } from "./Icons";
 
 interface SettingsModalProps {
   open: boolean;
   theme: PageThemeKey;
   loadingTracks: boolean;
   cloudSyncEnabled: boolean;
+  cloudSyncError?: string;
+  offlineSupported?: boolean;
+  offlineCount?: number;
+  favoritesCount?: number;
+  savingOfflineBatch?: boolean;
   onClose: () => void;
   onSelectTheme: (theme: PageThemeKey) => void;
   onSync: () => void;
+  onSaveFavoritesOffline?: () => void;
+  onClearOffline?: () => void;
   onLock: () => void;
 }
 
@@ -20,9 +27,16 @@ export function SettingsModal({
   theme,
   loadingTracks,
   cloudSyncEnabled,
+  cloudSyncError,
+  offlineSupported = false,
+  offlineCount = 0,
+  favoritesCount = 0,
+  savingOfflineBatch = false,
   onClose,
   onSelectTheme,
   onSync,
+  onSaveFavoritesOffline,
+  onClearOffline,
   onLock,
 }: SettingsModalProps) {
   useEffect(() => {
@@ -110,10 +124,32 @@ export function SettingsModal({
             <span className="text-xs font-semibold text-[var(--text-secondary)]">
               Google Drive
             </span>
-            <span className="text-[11px] font-semibold text-[#6F9FC8]">
-              {cloudSyncEnabled ? "Auto-Sync Active" : "Local Storage"}
+            <span
+              className={`text-[11px] font-semibold ${
+                cloudSyncError
+                  ? theme === "linen"
+                    ? "text-[#9B2C38]"
+                    : "text-[#F29EA7]"
+                  : "text-[#6F9FC8]"
+              }`}
+            >
+              {cloudSyncError
+                ? "Sync Attention"
+                : cloudSyncEnabled
+                ? "Auto-Sync Active"
+                : "Local Storage"}
             </span>
           </div>
+          {cloudSyncError && (
+            <p
+              className={`text-[11px] leading-snug ${
+                theme === "linen" ? "text-[#9B2C38]" : "text-[#F29EA7]"
+              }`}
+              role="status"
+            >
+              {cloudSyncError}
+            </p>
+          )}
           <button
             type="button"
             disabled={loadingTracks}
@@ -127,6 +163,45 @@ export function SettingsModal({
             <SyncIcon size={14} />
           </button>
         </div>
+
+        {/* Offline Audio Cache */}
+        {offlineSupported && (
+          <div className="pt-3 border-t border-[var(--hairline)] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                Offline Audio
+              </span>
+              <span className="text-[11px] font-semibold text-[var(--text-secondary)] tabular-nums">
+                {offlineCount} saved on device
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {onSaveFavoritesOffline && (
+                <button
+                  type="button"
+                  disabled={savingOfflineBatch || favoritesCount === 0}
+                  onClick={onSaveFavoritesOffline}
+                  className="flex-1 min-h-[42px] px-3 rounded-xl subtle-btn text-xs font-semibold inline-flex items-center justify-between gap-2"
+                >
+                  <span>
+                    {savingOfflineBatch ? "Saving..." : "Save Favorites"}
+                  </span>
+                  <DownloadIcon size={14} />
+                </button>
+              )}
+              {onClearOffline && offlineCount > 0 && (
+                <button
+                  type="button"
+                  disabled={savingOfflineBatch}
+                  onClick={onClearOffline}
+                  className="min-h-[42px] px-3 rounded-xl subtle-btn text-xs font-semibold shrink-0"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Security */}
         <div className="pt-3 border-t border-[var(--hairline)]">

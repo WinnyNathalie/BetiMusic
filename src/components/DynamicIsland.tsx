@@ -1,11 +1,14 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import type { DriveTrack } from "@/types/music";
+import type { AmbientMode, DriveTrack } from "@/types/music";
 import { loadIslandPos, saveIslandPos } from "@/lib/storage";
 import {
+  CheckIcon,
   ChevronUpIcon,
+  DownloadIcon,
   HeartIcon,
+  LyricsIcon,
   NextIcon,
   PauseIcon,
   PlayIcon,
@@ -16,6 +19,7 @@ import {
   ShuffleIcon,
   TimerIcon,
   VolumeIcon,
+  WavesIcon,
 } from "./Icons";
 
 type IslandMode = "compact" | "expanded" | "hidden";
@@ -45,6 +49,16 @@ interface DynamicIslandProps {
   pipSupported?: boolean;
   pipActive?: boolean;
   onTogglePip?: () => void;
+  lyricsOpen?: boolean;
+  onOpenLyrics?: () => void;
+  ambientMode?: AmbientMode;
+  ambientVolume?: number;
+  onChangeAmbientMode?: (mode: AmbientMode) => void;
+  onChangeAmbientVolume?: (vol: number) => void;
+  offlineSupported?: boolean;
+  isTrackOffline?: boolean;
+  isSavingOffline?: boolean;
+  onToggleTrackOffline?: () => void;
 }
 
 function formatTime(sec: number): string {
@@ -79,6 +93,16 @@ export function DynamicIsland({
   pipSupported = false,
   pipActive = false,
   onTogglePip,
+  lyricsOpen = false,
+  onOpenLyrics,
+  ambientMode = "off",
+  ambientVolume = 0.25,
+  onChangeAmbientMode,
+  onChangeAmbientVolume,
+  offlineSupported = false,
+  isTrackOffline = false,
+  isSavingOffline = false,
+  onToggleTrackOffline,
 }: DynamicIslandProps) {
   const [mode, setMode] = useState<IslandMode>("compact");
   const [hiddenSide, setHiddenSide] = useState<"left" | "right">("right");
@@ -87,6 +111,7 @@ export function DynamicIsland({
   const [willDock, setWillDock] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
   const [showSleepMenu, setShowSleepMenu] = useState(false);
+  const [showAmbientMenu, setShowAmbientMenu] = useState(false);
   const [lastNonZeroVol, setLastNonZeroVol] = useState(0.85);
 
   const islandRef = useRef<HTMLDivElement | null>(null);
@@ -145,6 +170,12 @@ export function DynamicIsland({
   }, [clampCoords]);
 
   useEffect(() => {
+    if (mode === "hidden") return;
+    const raf = window.requestAnimationFrame(() => clampCoords());
+    return () => window.cancelAnimationFrame(raf);
+  }, [mode, showQueue, showSleepMenu, showAmbientMenu, clampCoords]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
@@ -154,6 +185,7 @@ export function DynamicIsland({
         setMode("compact");
         setShowQueue(false);
         setShowSleepMenu(false);
+        setShowAmbientMenu(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -245,6 +277,7 @@ export function DynamicIsland({
           setMode("hidden");
           setShowQueue(false);
           setShowSleepMenu(false);
+          setShowAmbientMenu(false);
           saveIslandPos({
             x: side === "left" ? 28 : Math.max(28, window.innerWidth - 384),
             y: Math.min(Math.max(56, drag.oy + (e.clientY - drag.sy)), window.innerHeight - 104),
@@ -446,6 +479,7 @@ export function DynamicIsland({
                   setMode("compact");
                   setShowQueue(false);
                   setShowSleepMenu(false);
+                  setShowAmbientMenu(false);
                 }}
                 aria-label="Collapse Dynamic Island"
                 className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 text-[var(--island-muted)] shrink-0"
@@ -538,9 +572,9 @@ export function DynamicIsland({
             </button>
           </div>
 
-          {/* Volume + Sleep Timer + Queue + Favorite Row */}
+          {/* Volume + Favorite Row */}
           <div className="pt-2.5 border-t border-white/10 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 flex-1 max-w-[140px]">
+            <div className="flex items-center gap-2 flex-1">
               <button
                 type="button"
                 onClick={handleToggleMute}
@@ -563,54 +597,178 @@ export function DynamicIsland({
               />
             </div>
 
-            <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={onToggleFavorite}
+              disabled={!currentTrack}
+              aria-label={isFavorite ? "Remove from favorites" : "Add to favorites"}
+              className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10 shrink-0"
+              style={{ color: isFavorite ? "#6F9FC8" : "var(--island-muted)" }}
+            >
+              <HeartIcon filled={isFavorite} size={15} />
+            </button>
+          </div>
+
+          {/* Optional Utilities Strip (Lyrics, Ambient, Offline Save, Sleep, Queue) */}
+          <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-1">
+            {onOpenLyrics && (
+              <button
+                type="button"
+                disabled={!currentTrack}
+                onClick={onOpenLyrics}
+                aria-label="Open synced lyrics"
+                aria-pressed={lyricsOpen}
+                className="h-8 px-2 rounded-full flex items-center gap-1 hover:bg-white/10 text-[11px] font-semibold"
+                style={{ color: lyricsOpen ? "#6F9FC8" : "var(--island-muted)" }}
+              >
+                <LyricsIcon size={14} />
+                <span>Lyrics</span>
+              </button>
+            )}
+
+            {onChangeAmbientMode && (
               <button
                 type="button"
                 onClick={() => {
-                  setShowSleepMenu((v) => !v);
+                  setShowAmbientMenu((v) => !v);
+                  setShowSleepMenu(false);
                   setShowQueue(false);
                 }}
-                aria-label="Sleep timer"
-                aria-expanded={showSleepMenu}
+                aria-label="Ambient sound layer"
+                aria-expanded={showAmbientMenu}
                 className="h-8 px-2 rounded-full flex items-center gap-1 hover:bg-white/10 text-[11px] font-semibold"
                 style={{
-                  color: sleepRemainingSec !== null ? "#D8CBB2" : "var(--island-muted)",
+                  color: ambientMode !== "off" ? "#D8CBB2" : "var(--island-muted)",
                 }}
               >
-                <TimerIcon />
-                {sleepRemainingSec !== null && (
-                  <span className="tabular-nums">
-                    {Math.ceil(sleepRemainingSec / 60)}m
-                  </span>
-                )}
+                <WavesIcon size={14} />
+                <span>
+                  {ambientMode === "off"
+                    ? "Ambient"
+                    : ambientMode === "rain"
+                    ? "Rain"
+                    : "Waves"}
+                </span>
               </button>
+            )}
 
+            {offlineSupported && onToggleTrackOffline && (
               <button
                 type="button"
-                onClick={() => {
-                  setShowQueue((v) => !v);
-                  setShowSleepMenu(false);
+                disabled={!currentTrack || isSavingOffline}
+                onClick={onToggleTrackOffline}
+                aria-label={
+                  isTrackOffline
+                    ? "Remove offline copy"
+                    : "Save track for offline playback"
+                }
+                aria-pressed={isTrackOffline}
+                className="h-8 px-2 rounded-full flex items-center gap-1 hover:bg-white/10 text-[11px] font-semibold"
+                style={{
+                  color: isTrackOffline ? "#6F9FC8" : "var(--island-muted)",
                 }}
-                aria-label="Up next queue"
-                aria-expanded={showQueue}
-                className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10"
-                style={{ color: showQueue ? "#6F9FC8" : "var(--island-muted)" }}
               >
-                <QueueIcon />
+                {isTrackOffline ? <CheckIcon size={13} /> : <DownloadIcon size={14} />}
+                <span>
+                  {isSavingOffline ? "..." : isTrackOffline ? "Saved" : "Save"}
+                </span>
               </button>
+            )}
 
-              <button
-                type="button"
-                onClick={onToggleFavorite}
-                disabled={!currentTrack}
-                aria-label={isFavorite ? "Remove from favorites" : "Add to favorites"}
-                className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10"
-                style={{ color: isFavorite ? "#6F9FC8" : "var(--island-muted)" }}
-              >
-                <HeartIcon filled={isFavorite} size={15} />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setShowSleepMenu((v) => !v);
+                setShowQueue(false);
+                setShowAmbientMenu(false);
+              }}
+              aria-label="Sleep timer"
+              aria-expanded={showSleepMenu}
+              className="h-8 px-2 rounded-full flex items-center gap-1 hover:bg-white/10 text-[11px] font-semibold"
+              style={{
+                color: sleepRemainingSec !== null ? "#D8CBB2" : "var(--island-muted)",
+              }}
+            >
+              <TimerIcon size={14} />
+              {sleepRemainingSec !== null && (
+                <span className="tabular-nums">
+                  {Math.ceil(sleepRemainingSec / 60)}m
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowQueue((v) => !v);
+                setShowSleepMenu(false);
+                setShowAmbientMenu(false);
+              }}
+              aria-label="Up next queue"
+              aria-expanded={showQueue}
+              className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10"
+              style={{ color: showQueue ? "#6F9FC8" : "var(--island-muted)" }}
+            >
+              <QueueIcon size={14} />
+            </button>
           </div>
+
+          {/* Optional Ambient Layer Panel (Default Off) */}
+          {showAmbientMenu && onChangeAmbientMode && (
+            <div className="pt-2 border-t border-white/10 space-y-2">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] text-[var(--island-muted)] font-semibold">
+                  Ambient
+                </span>
+                <div className="flex items-center gap-1">
+                  {(
+                    [
+                      { key: "off", label: "Off" },
+                      { key: "rain", label: "Rain" },
+                      { key: "waves", label: "Waves" },
+                    ] as const
+                  ).map((opt) => {
+                    const active = ambientMode === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => onChangeAmbientMode(opt.key)}
+                        className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold transition-colors ${
+                          active
+                            ? "bg-[#D8CBB2] text-[#0A131F]"
+                            : "bg-white/10 hover:bg-white/20 text-[var(--island-text)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {ambientMode !== "off" && onChangeAmbientVolume && (
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] text-[var(--island-muted)] font-semibold w-10">
+                    Level
+                  </span>
+                  <label htmlFor="nai-ambient-vol" className="sr-only">
+                    Ambient layer volume
+                  </label>
+                  <input
+                    id="nai-ambient-vol"
+                    type="range"
+                    min={5}
+                    max={65}
+                    value={Math.round(ambientVolume * 100)}
+                    onChange={(e) =>
+                      onChangeAmbientVolume(Number(e.target.value) / 100)
+                    }
+                    className="nai-seek flex-1"
+                  />
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Sleep Timer Selector */}
           {showSleepMenu && (

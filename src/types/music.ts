@@ -1,5 +1,7 @@
 export type JacketThemeKey = "midnight" | "coastal" | "dune" | "clay" | "harbor";
 export type PageThemeKey = "midnight" | "abyss" | "espresso" | "linen";
+export type TrackSortKey = "recent" | "title" | "artist";
+export type AmbientMode = "off" | "rain" | "waves";
 
 export interface PageThemeOption {
   key: PageThemeKey;
@@ -23,6 +25,7 @@ export interface DriveTrack {
   size?: number;
   durationSec?: number;
   modifiedTime?: string;
+  createdTime?: string;
 }
 
 export interface CustomPlaylist {

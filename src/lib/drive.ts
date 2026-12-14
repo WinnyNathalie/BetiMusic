@@ -8,6 +8,7 @@ interface GoogleDriveFile {
   mimeType: string;
   size?: string;
   modifiedTime?: string;
+  createdTime?: string;
 }
 
 interface GoogleDriveListResponse {
@@ -69,7 +70,7 @@ export async function fetchDriveAudioTracks(): Promise<DriveTrack[]> {
     const params = new URLSearchParams({
       q: query,
       key: apiKey,
-      fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime)",
+      fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime)",
       pageSize: "200",
       orderBy: "name",
       supportsAllDrives: "true",
@@ -108,6 +109,7 @@ export async function fetchDriveAudioTracks(): Promise<DriveTrack[]> {
         mimeType: file.mimeType || "audio/mpeg",
         size: file.size ? Number(file.size) : undefined,
         modifiedTime: file.modifiedTime,
+        createdTime: file.createdTime,
       });
     }
 
