@@ -67,6 +67,24 @@ import { SettingsModal } from "./SettingsModal";
 type NavKey = "home" | "all" | "fav" | "playlists";
 const TRACKS_PER_PAGE = 20;
 
+interface BetiDesktopBridge {
+  isDesktop?: boolean;
+  sendState: (state: Record<string, unknown>) => void;
+  onCommand: (handler: (cmd: { type: string; payload?: unknown }) => void) => () => void;
+  onLyricsRequest?: (
+    handler: (req: { reqId: string; queryString: string }) => void
+  ) => () => void;
+  sendLyricsResponse?: (res: { reqId: string; data: unknown }) => void;
+}
+
+function getDesktopBridge(): BetiDesktopBridge | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as { betiDesktop?: BetiDesktopBridge };
+  return w.betiDesktop && typeof w.betiDesktop.sendState === "function"
+    ? w.betiDesktop
+    : null;
+}
+
 export function TideApp() {
   // Auth state
   const [authChecked, setAuthChecked] = useState(false);
@@ -120,9 +138,10 @@ export function TideApp() {
   const [savingOfflineBatch, setSavingOfflineBatch] = useState(false);
   const activeBlobUrlRef = useRef<string | null>(null);
 
-  // Desktop Document Picture-in-Picture always-on-top window
+  // Desktop Document Picture-in-Picture & Native Desktop Shell
   const [pipSupported, setPipSupported] = useState(false);
   const [pipWindow, setPipWindow] = useState<Window | null>(null);
+  const [isDesktopShell, setIsDesktopShell] = useState(false);
 
   // Audio playback state
   const [currentTrack, setCurrentTrack] = useState<DriveTrack | null>(null);
@@ -151,6 +170,7 @@ export function TideApp() {
     setSortMode(loadSortMode());
     setAmbientVolume(loadAmbientVolume());
     setPipSupported(isDocumentPipSupported());
+    setIsDesktopShell(Boolean(getDesktopBridge()));
     const hasOffline = isOfflineCacheSupported();
     setOfflineSupported(hasOffline);
     if (hasOffline) {
@@ -907,6 +927,152 @@ export function TideApp() {
     },
     [playlists, pushLibraryToCloud]
   );
+
+  // Bridge live player state & commands to BetiMusic Windows Desktop Floating Island
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    bridge.sendState({
+      unlocked,
+      currentTrack,
+      queue: activeQueue.slice(0, 18),
+      isPlaying,
+      isBuffering,
+      isShuffle,
+      isRepeat,
+      isFavorite: Boolean(currentTrack && favorites.includes(currentTrack.id)),
+      currentTime,
+      duration,
+      volume,
+      sleepRemainingSec,
+      ambientMode,
+      ambientVolume,
+      offlineSupported,
+      isTrackOffline: Boolean(currentTrack && offlineIds.includes(currentTrack.id)),
+      isSavingOffline: Boolean(currentTrack && savingOfflineId === currentTrack.id),
+    });
+  }, [
+    unlocked,
+    currentTrack,
+    activeQueue,
+    isPlaying,
+    isBuffering,
+    isShuffle,
+    isRepeat,
+    favorites,
+    currentTime,
+    duration,
+    volume,
+    sleepRemainingSec,
+    ambientMode,
+    ambientVolume,
+    offlineSupported,
+    offlineIds,
+    savingOfflineId,
+  ]);
+
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+
+    const unsubCmd = bridge.onCommand((cmd) => {
+      switch (cmd?.type) {
+        case "togglePlay":
+          togglePlay();
+          break;
+        case "next":
+          playNext();
+          break;
+        case "prev":
+          playPrev();
+          break;
+        case "seek":
+          if (typeof cmd.payload === "number") handleSeek(cmd.payload);
+          break;
+        case "setVolume":
+          if (typeof cmd.payload === "number") handleVolumeChange(cmd.payload);
+          break;
+        case "toggleShuffle":
+          setIsShuffle((v) => !v);
+          break;
+        case "toggleRepeat":
+          setIsRepeat((v) => !v);
+          break;
+        case "toggleFavorite":
+          if (currentTrack) toggleFavorite(currentTrack.id);
+          break;
+        case "setAmbientMode":
+          if (
+            cmd.payload === "off" ||
+            cmd.payload === "rain" ||
+            cmd.payload === "waves"
+          ) {
+            handleAmbientModeChange(cmd.payload);
+          }
+          break;
+        case "setAmbientVolume":
+          if (typeof cmd.payload === "number") {
+            handleAmbientVolumeChange(cmd.payload);
+          }
+          break;
+        case "setSleepTimer":
+          setSleepRemainingSec(
+            typeof cmd.payload === "number" ? cmd.payload * 60 : null
+          );
+          break;
+        case "toggleOffline":
+          void handleToggleCurrentTrackOffline();
+          break;
+        case "selectQueueTrack":
+          if (typeof cmd.payload === "string") {
+            const match =
+              activeQueue.find((t) => t.id === cmd.payload) ||
+              tracks.find((t) => t.id === cmd.payload);
+            if (match) playTrack(match, activeQueue);
+          }
+          break;
+        default:
+          break;
+      }
+    });
+
+    const unsubLyrics =
+      bridge.onLyricsRequest && bridge.sendLyricsResponse
+        ? bridge.onLyricsRequest(async (req) => {
+            try {
+              const res = await fetch(`/api/lyrics?${req.queryString}`, {
+                cache: "no-store",
+              });
+              const data = await res.json();
+              bridge.sendLyricsResponse?.({ reqId: req.reqId, data });
+            } catch {
+              bridge.sendLyricsResponse?.({
+                reqId: req.reqId,
+                data: { found: false, error: "Unable to load lyrics." },
+              });
+            }
+          })
+        : undefined;
+
+    return () => {
+      unsubCmd?.();
+      unsubLyrics?.();
+    };
+  }, [
+    togglePlay,
+    playNext,
+    playPrev,
+    handleSeek,
+    handleVolumeChange,
+    currentTrack,
+    toggleFavorite,
+    handleAmbientModeChange,
+    handleAmbientVolumeChange,
+    handleToggleCurrentTrackOffline,
+    activeQueue,
+    tracks,
+    playTrack,
+  ]);
 
   const handleSavePlaylist = (
     name: string,
@@ -1909,7 +2075,8 @@ export function TideApp() {
         </button>
       </nav>
 
-      {/* ==================== DRAGGABLE DYNAMIC ISLAND ==================== */}
+      {/* ==================== DRAGGABLE DYNAMIC ISLAND (HIDDEN INSIDE DESKTOP SHELL) ==================== */}
+      {!isDesktopShell && (
       <DynamicIsland
         currentTrack={currentTrack}
         queue={activeQueue}
@@ -1946,6 +2113,7 @@ export function TideApp() {
         isSavingOffline={Boolean(currentTrack && savingOfflineId === currentTrack.id)}
         onToggleTrackOffline={() => void handleToggleCurrentTrackOffline()}
       />
+      )}
 
       {/* ==================== DESKTOP ALWAYS-ON-TOP MINI WINDOW (DOCUMENT PiP) ==================== */}
       <MiniPipPlayer

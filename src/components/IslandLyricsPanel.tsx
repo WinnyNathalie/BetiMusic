@@ -261,7 +261,7 @@ export function IslandLyricsPanel({
 
   if (!track) {
     return (
-      <div className="pt-2 border-t border-white/10 text-center py-4">
+      <div className="text-center py-6">
         <p className="text-xs text-[var(--island-muted)]">
           Play a track to view lyrics.
         </p>
@@ -271,7 +271,7 @@ export function IslandLyricsPanel({
 
   return (
     <div
-      className="pt-2.5 border-t border-white/10 space-y-2"
+      className="space-y-2 flex flex-col h-full"
       onPointerDown={(e) => e.stopPropagation()}
     >
       {/* Compact Controls Row: Version Switcher + Search Toggle + Offset Nudge */}
@@ -375,7 +375,7 @@ export function IslandLyricsPanel({
       {/* Scrollable Synced / Plain Lyrics View */}
       <div
         ref={scrollBoxRef}
-        className="relative max-h-[188px] overflow-y-auto shelf-scroll space-y-1 pr-1"
+        className="relative max-h-[162px] sm:max-h-[172px] overflow-y-auto shelf-scroll space-y-1 pr-1"
       >
         {loading ? (
           <p

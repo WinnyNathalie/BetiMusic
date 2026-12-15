@@ -374,6 +374,8 @@ export function DynamicIsland({
     );
   }
 
+  const hasSidePanel = showLyrics || showAmbientMenu || showSleepMenu || showQueue;
+
   return (
     <div
       ref={islandRef}
@@ -386,7 +388,9 @@ export function DynamicIsland({
       } ${isDragging ? "is-dragging" : ""} ${willDock ? "will-dock" : ""} ${
         mode === "compact"
           ? "rounded-full px-2.5 py-1.5 w-[min(94vw,356px)]"
-          : "rounded-[28px] p-4 w-[min(94vw,376px)]"
+          : hasSidePanel
+          ? "rounded-[26px] p-4 w-[min(94vw,376px)] sm:w-[min(94vw,644px)]"
+          : "rounded-[26px] p-4 w-[min(94vw,376px)]"
       }`}
     >
       {mode === "compact" ? (
@@ -450,7 +454,8 @@ export function DynamicIsland({
           </div>
         </div>
       ) : (
-        <div className="space-y-3.5">
+        <div className={hasSidePanel ? "flex flex-col sm:flex-row sm:items-stretch gap-3.5" : ""}>
+          <div className={hasSidePanel ? "space-y-3 sm:w-[318px] shrink-0" : "space-y-3"}>
           {/* Header */}
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
@@ -725,127 +730,145 @@ export function DynamicIsland({
               <QueueIcon size={14} />
             </button>
           </div>
+          </div>
 
-          {/* Inline Synced Lyrics Inside Dynamic Island (Default Off) */}
-          {showLyrics && (
-            <IslandLyricsPanel
-              track={currentTrack}
-              currentTime={currentTime}
-              duration={duration}
-              onSeek={onSeek}
-            />
-          )}
+          {/* Horizontal Side Panel on Desktop (sm:), compact inline on mobile */}
+          {hasSidePanel && (
+            <div className="pt-2.5 sm:pt-0 border-t sm:border-t-0 sm:border-l border-white/10 sm:pl-3.5 sm:flex-1 sm:min-w-0 flex flex-col justify-center">
+              {/* Inline Synced Lyrics Inside Dynamic Island (Default Off) */}
+              {showLyrics && (
+                <IslandLyricsPanel
+                  track={currentTrack}
+                  currentTime={currentTime}
+                  duration={duration}
+                  onSeek={onSeek}
+                />
+              )}
 
-          {/* Optional Ambient Layer Panel (Default Off) */}
-          {showAmbientMenu && onChangeAmbientMode && (
-            <div className="pt-2 border-t border-white/10 space-y-2">
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="text-[11px] text-[var(--island-muted)] font-semibold">
-                  Ambient
-                </span>
-                <div className="flex items-center gap-1">
-                  {(
-                    [
-                      { key: "off", label: "Off" },
-                      { key: "rain", label: "Rain" },
-                      { key: "waves", label: "Waves" },
-                    ] as const
-                  ).map((opt) => {
-                    const active = ambientMode === opt.key;
-                    return (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        onClick={() => onChangeAmbientMode(opt.key)}
-                        className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold transition-colors ${
-                          active
-                            ? "bg-[#D8CBB2] text-[#0A131F]"
-                            : "bg-white/10 hover:bg-white/20 text-[var(--island-text)]"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              {ambientMode !== "off" && onChangeAmbientVolume && (
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] text-[var(--island-muted)] font-semibold w-10">
-                    Level
-                  </span>
-                  <label htmlFor="nai-ambient-vol" className="sr-only">
-                    Ambient layer volume
-                  </label>
-                  <input
-                    id="nai-ambient-vol"
-                    type="range"
-                    min={5}
-                    max={65}
-                    value={Math.round(ambientVolume * 100)}
-                    onChange={(e) =>
-                      onChangeAmbientVolume(Number(e.target.value) / 100)
-                    }
-                    className="nai-seek flex-1"
-                  />
+              {/* Optional Ambient Layer Panel (Default Off) */}
+              {showAmbientMenu && onChangeAmbientMode && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-[var(--island-text)] font-bold">
+                      Ambient Layer
+                    </span>
+                    <span className="text-[10px] text-[var(--island-muted)] font-semibold uppercase tracking-wider">
+                      {ambientMode}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { key: "off", label: "Off" },
+                        { key: "rain", label: "Rain" },
+                        { key: "waves", label: "Waves" },
+                      ] as const
+                    ).map((opt) => {
+                      const active = ambientMode === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => onChangeAmbientMode(opt.key)}
+                          className={`min-h-[34px] px-2.5 rounded-xl text-xs font-bold transition-colors ${
+                            active
+                              ? "bg-[#D8CBB2] text-[#0A131F]"
+                              : "bg-white/10 hover:bg-white/20 text-[var(--island-text)]"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {ambientMode !== "off" && onChangeAmbientVolume && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <span className="text-[11px] text-[var(--island-muted)] font-semibold w-10">
+                        Level
+                      </span>
+                      <label htmlFor="nai-ambient-vol" className="sr-only">
+                        Ambient layer volume
+                      </label>
+                      <input
+                        id="nai-ambient-vol"
+                        type="range"
+                        min={5}
+                        max={65}
+                        value={Math.round(ambientVolume * 100)}
+                        onChange={(e) =>
+                          onChangeAmbientVolume(Number(e.target.value) / 100)
+                        }
+                        className="nai-seek flex-1"
+                      />
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
-          )}
 
-          {/* Sleep Timer Selector */}
-          {showSleepMenu && (
-            <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-1.5">
-              <span className="text-[11px] text-[var(--island-muted)] font-semibold">
-                Sleep
-              </span>
-              <div className="flex items-center gap-1">
-                {[null, 15, 30, 60].map((mins) => (
-                  <button
-                    key={String(mins)}
-                    type="button"
-                    onClick={() => {
-                      onSetSleepTimer(mins);
-                      setShowSleepMenu(false);
-                    }}
-                    className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold bg-white/10 hover:bg-white/20 text-[var(--island-text)]"
-                  >
-                    {mins === null ? "Off" : `${mins}m`}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+              {/* Sleep Timer Selector */}
+              {showSleepMenu && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-[var(--island-text)] font-bold">
+                      Sleep Timer
+                    </span>
+                    <span className="text-[11px] text-[var(--island-muted)] tabular-nums">
+                      {sleepRemainingSec !== null
+                        ? `${Math.ceil(sleepRemainingSec / 60)}m left`
+                        : "Off"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[null, 15, 30, 60].map((mins) => (
+                      <button
+                        key={String(mins)}
+                        type="button"
+                        onClick={() => {
+                          onSetSleepTimer(mins);
+                          setShowSleepMenu(false);
+                        }}
+                        className="min-h-[34px] px-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-[var(--island-text)]"
+                      >
+                        {mins === null ? "Off" : `${mins}m`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
-          {/* Up Next Queue List */}
-          {showQueue && (
-            <div className="pt-2 border-t border-white/10 max-h-40 overflow-y-auto space-y-1">
-              <p className="text-[11px] font-semibold text-[var(--island-muted)] mb-1">
-                Up Next ({queue.length})
-              </p>
-              {queue.length === 0 ? (
-                <p className="text-xs text-[var(--island-muted)] py-2">
-                  Queue is empty.
-                </p>
-              ) : (
-                queue.slice(0, 12).map((item) => {
-                  const active = currentTrack?.id === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => onSelectFromQueue(item)}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 transition-colors ${
-                        active
-                          ? "bg-white/15 text-[var(--island-text)] font-bold"
-                          : "hover:bg-white/10 text-[var(--island-muted)]"
-                      }`}
-                    >
-                      <span className="truncate">{item.title}</span>
-                      {active && <span className="text-[10px] text-[#6F9FC8]">Now</span>}
-                    </button>
-                  );
-                })
+              {/* Up Next Queue List */}
+              {showQueue && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold text-[var(--island-muted)]">
+                    Up Next ({queue.length})
+                  </p>
+                  <div className="max-h-[172px] overflow-y-auto shelf-scroll space-y-1 pr-1">
+                    {queue.length === 0 ? (
+                      <p className="text-xs text-[var(--island-muted)] py-2">
+                        Queue is empty.
+                      </p>
+                    ) : (
+                      queue.slice(0, 14).map((item) => {
+                        const active = currentTrack?.id === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => onSelectFromQueue(item)}
+                            className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 transition-colors ${
+                              active
+                                ? "bg-white/15 text-[var(--island-text)] font-bold"
+                                : "hover:bg-white/10 text-[var(--island-muted)]"
+                            }`}
+                          >
+                            <span className="truncate">{item.title}</span>
+                            {active && <span className="text-[10px] text-[#6F9FC8]">Now</span>}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
               )}
             </div>
           )}
