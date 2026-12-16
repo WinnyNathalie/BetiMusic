@@ -65,100 +65,29 @@ export function PlaylistShelf({
 
   if (expandedItem) {
     const t = expandedItem.theme || JACKET_THEMES.midnight;
-    const isDarkSurface = t.dark || Boolean(expandedItem.coverImage);
-    const glassBg = isDarkSurface
-      ? "rgba(255, 255, 255, 0.13)"
-      : "rgba(10, 19, 31, 0.08)";
-    const glassBorder = isDarkSurface
-      ? "rgba(255, 255, 255, 0.24)"
-      : "rgba(10, 19, 31, 0.22)";
-    const fgColor = expandedItem.coverImage ? "#FFFFFF" : t.text;
 
     return (
-      <section aria-label="Playlist detail" className="morph-in shrink-0 space-y-2.5 w-full">
-        {/* Clean Horizontal Playlist Switcher Bar (never rotated or clipped) */}
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 overflow-x-auto shelf-scroll pb-0.5 min-w-0">
-            {items.map((item) => {
-              const active = item.id === expandedItem.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onOpenPlaylist(item.id)}
-                  style={
-                    active
-                      ? {
-                          backgroundColor: "var(--nav-active-bg)",
-                          color: "var(--nav-active-text)",
-                        }
-                      : undefined
-                  }
-                  className={`min-h-[30px] px-3 rounded-full text-xs font-semibold transition-colors shrink-0 ${
-                    active
-                      ? "shadow-sm"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                  }`}
-                >
-                  {item.name}
-                </button>
-              );
-            })}
-          </div>
-
-          <button
-            type="button"
-            onClick={onCloseExpanded}
-            aria-label="Back to playlist shelf"
-            className="min-h-[30px] px-3 rounded-full subtle-btn text-xs font-semibold shrink-0 transition-colors"
-          >
-            &times; Shelf
-          </button>
-        </div>
-
-        {/* Sleek Full-Width Compact Vinyl Banner */}
-        <div
-          style={{ background: t.bg, color: fgColor }}
-          className={`relative overflow-hidden w-full rounded-2xl border border-white/10 px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-[0_16px_32px_-16px_rgba(0,0,0,0.55)] ${
-            isDarkSurface ? "on-dark" : ""
-          }`}
-        >
-          {expandedItem.coverImage ? (
-            <>
-              <img
-                src={expandedItem.coverImage}
-                alt=""
-                width={480}
-                height={480}
-                className="absolute inset-0 w-full h-full object-cover opacity-35 scale-105 blur-md pointer-events-none"
-              />
+      <section aria-label="Playlist detail" className="morph-in shrink-0 w-full">
+        <div className="relative flex items-center justify-between gap-6 py-1">
+          {/* Left: Editorial Vinyl Sleeve + Spinning Disc + Playlist Title & Actions */}
+          <div className="flex items-center gap-6 min-w-0">
+            {/* Vinyl Sleeve + Disc (with soft color-matched ambient halo) */}
+            <div className="relative flex items-center shrink-0">
               <div
-                className="absolute inset-0 bg-gradient-to-r from-[#0A131F]/88 via-[#0A131F]/68 to-[#0A131F]/78 pointer-events-none"
                 aria-hidden="true"
-              />
-            </>
-          ) : (
-            <CoastalRelief
-              wave1={t.wave1}
-              wave2={t.wave2}
-              idSuffix={`exp-${expandedItem.id}`}
-            />
-          )}
-          <div className="jacket-sheen" />
-
-          {/* Left: Compact Vinyl Sleeve + Playlist Identity */}
-          <div className="relative z-10 flex items-center gap-4 min-w-0">
-            <div className="relative flex items-center shrink-0 pr-5">
-              <div
                 style={{ background: t.bg }}
-                className="w-[74px] h-[74px] rounded-xl shadow-[0_10px_18px_-6px_rgba(10,20,32,0.55)] border border-white/30 relative z-10 overflow-hidden flex items-end p-2"
+                className="pointer-events-none absolute -inset-3 rounded-full opacity-25 blur-2xl"
+              />
+              <div
+                style={{ background: t.bg, color: expandedItem.coverImage ? "#FFFFFF" : t.text }}
+                className="w-[104px] h-[104px] rounded-2xl shadow-[0_18px_32px_-10px_rgba(10,20,32,0.52)] border border-white/25 relative z-10 overflow-hidden flex items-end p-2.5"
               >
                 {expandedItem.coverImage ? (
                   <img
                     src={expandedItem.coverImage}
                     alt=""
-                    width={80}
-                    height={80}
+                    width={120}
+                    height={120}
                     className="absolute inset-0 w-full h-full object-cover"
                   />
                 ) : (
@@ -168,15 +97,15 @@ export function PlaylistShelf({
                       wave2={t.wave2}
                       idSuffix={`slv-${expandedItem.id}`}
                     />
-                    <span className="relative z-10 text-[8px] font-bold uppercase tracking-wider opacity-90 truncate">
+                    <span className="relative z-10 text-[9px] font-bold uppercase tracking-wider opacity-90 truncate">
                       {expandedItem.name}
                     </span>
                   </>
                 )}
-                <div className="jacket-spine" style={{ left: "5px" }} />
+                <div className="jacket-spine" style={{ left: "6px" }} />
                 <div className="jacket-sheen" />
               </div>
-              <div className="w-[74px] h-[74px] -ml-9 rounded-full relative z-0">
+              <div className="w-[104px] h-[104px] -ml-12 rounded-full relative z-0">
                 <VinylDisc
                   labelColor={t.labelColor}
                   spinning={isPlaying}
@@ -185,78 +114,69 @@ export function PlaylistShelf({
               </div>
             </div>
 
-            <div className="min-w-0">
-              <span
-                style={{ backgroundColor: glassBg, borderColor: glassBorder }}
-                className="inline-block px-2 py-0.5 rounded-full border text-[10px] font-semibold uppercase tracking-wider opacity-85 mb-1"
-              >
-                {expandedItem.isCustom ? "Playlist" : "Library"}
-              </span>
-              <h2 className="heading-tight text-xl sm:text-2xl font-bold truncate leading-tight">
-                {expandedItem.name}
-              </h2>
-              <p className="text-xs mt-0.5 opacity-85 font-medium">
-                {expandedItem.trackCount}{" "}
-                {expandedItem.trackCount === 1 ? "track" : "tracks"}
-              </p>
+            {/* Playlist Identity & Action Row */}
+            <div className="min-w-0 space-y-2.5">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-widest text-[var(--text-secondary)]">
+                  {expandedItem.isCustom ? "Playlist" : "Library"} &middot;{" "}
+                  {expandedItem.trackCount}{" "}
+                  {expandedItem.trackCount === 1 ? "track" : "tracks"}
+                </p>
+                <h2 className="heading-tight text-2xl sm:text-3xl font-extrabold text-[var(--text-primary)] truncate leading-tight mt-0.5">
+                  {expandedItem.name}
+                </h2>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={expandedItem.trackCount === 0}
+                  onClick={() => onPlayAll(expandedItem.id)}
+                  className="min-h-[36px] px-4 rounded-xl bg-[var(--nav-active-bg)] text-[var(--nav-active-text)] text-xs font-bold shadow-sm transition-transform active:scale-95 hover:opacity-90 inline-flex items-center gap-1.5 disabled:opacity-40"
+                >
+                  <PlayIcon size={12} />
+                  <span>Play All</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={expandedItem.trackCount === 0}
+                  onClick={() => onShufflePlay(expandedItem.id)}
+                  className="min-h-[36px] px-3.5 rounded-xl subtle-btn text-xs font-semibold text-[var(--text-primary)] transition-transform active:scale-95 inline-flex items-center gap-1.5 disabled:opacity-40"
+                >
+                  <ShuffleIcon size={13} />
+                  <span>Shuffle</span>
+                </button>
+                {expandedItem.isCustom && onAddSongs && (
+                  <button
+                    type="button"
+                    onClick={() => onAddSongs(expandedItem.id)}
+                    className="min-h-[36px] px-3.5 rounded-xl subtle-btn text-xs font-semibold text-[var(--text-primary)] transition-transform active:scale-95"
+                  >
+                    + Add Songs
+                  </button>
+                )}
+                {expandedItem.isCustom && onEditPlaylist && (
+                  <button
+                    type="button"
+                    onClick={() => onEditPlaylist(expandedItem.id)}
+                    className="min-h-[36px] px-3 rounded-xl subtle-btn text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-transform active:scale-95"
+                  >
+                    Edit
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Right: Single Clean Action Row (No Duplicated Buttons Below) */}
-          <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={expandedItem.trackCount === 0}
-              onClick={() => onPlayAll(expandedItem.id)}
-              style={{ backgroundColor: t.btnBg, color: t.btnText }}
-              className="min-h-[38px] px-4 rounded-xl text-xs font-bold shadow-sm transition-transform active:scale-95 inline-flex items-center gap-1.5"
-            >
-              <PlayIcon size={12} />
-              <span>Play All</span>
-            </button>
-            <button
-              type="button"
-              disabled={expandedItem.trackCount === 0}
-              onClick={() => onShufflePlay(expandedItem.id)}
-              style={{
-                color: fgColor,
-                borderColor: glassBorder,
-                backgroundColor: glassBg,
-              }}
-              className="min-h-[38px] px-3.5 rounded-xl border text-xs font-bold transition-transform active:scale-95 hover:opacity-90 inline-flex items-center gap-1.5"
-            >
-              <ShuffleIcon size={13} />
-              <span>Shuffle</span>
-            </button>
-            {expandedItem.isCustom && onAddSongs && (
-              <button
-                type="button"
-                onClick={() => onAddSongs(expandedItem.id)}
-                style={{
-                  color: fgColor,
-                  borderColor: glassBorder,
-                  backgroundColor: glassBg,
-                }}
-                className="min-h-[38px] px-3.5 rounded-xl border text-xs font-bold transition-transform active:scale-95 hover:opacity-90"
-              >
-                + Add Songs
-              </button>
-            )}
-            {expandedItem.isCustom && onEditPlaylist && (
-              <button
-                type="button"
-                onClick={() => onEditPlaylist(expandedItem.id)}
-                style={{
-                  color: fgColor,
-                  borderColor: glassBorder,
-                  backgroundColor: glassBg,
-                }}
-                className="min-h-[38px] px-3 rounded-xl border text-xs font-semibold transition-transform active:scale-95 hover:opacity-90"
-              >
-                Edit
-              </button>
-            )}
-          </div>
+          {/* Right: Quiet Return-to-Shelf Button */}
+          <button
+            type="button"
+            onClick={onCloseExpanded}
+            aria-label="Back to playlist shelf"
+            className="self-start min-h-[34px] px-3 rounded-full subtle-btn text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 transition-colors"
+          >
+            &larr; Shelf
+          </button>
         </div>
       </section>
     );
