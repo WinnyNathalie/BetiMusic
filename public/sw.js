@@ -1,7 +1,7 @@
 // PWA Service Worker for BetiMusic standalone install & offline shell fallback.
 // API routes always go straight to the network (offline audio is managed via Cache API).
 
-const SHELL_CACHE = "betimusic-shell-v1";
+const SHELL_CACHE = "betimusic-shell-v2";
 
 self.addEventListener("install", () => {
   self.skipWaiting();

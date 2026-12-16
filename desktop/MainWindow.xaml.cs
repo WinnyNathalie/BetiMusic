@@ -109,6 +109,16 @@ public partial class MainWindow : Window
         await WebView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(BridgeInitScript);
         WebView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
 
+        // Clear only HTTP disk cache on launch so Desktop always picks up latest Vercel deploys
+        // while keeping PIN cookies, playlists, lyrics prefs, and offline saved songs intact.
+        try
+        {
+            await WebView.CoreWebView2.Profile.ClearBrowsingDataAsync(
+                CoreWebView2BrowsingDataKinds.DiskCache
+            );
+        }
+        catch { }
+
         _webReady = true;
         WebView.Source = new Uri(_targetUrl);
     }

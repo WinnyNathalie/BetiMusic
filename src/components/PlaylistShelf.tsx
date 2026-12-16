@@ -24,6 +24,7 @@ interface PlaylistShelfProps {
   onPlayAll: (id: string) => void;
   onShufflePlay: (id: string) => void;
   onEditPlaylist?: (id: string) => void;
+  onAddSongs?: (id: string) => void;
 }
 
 export function PlaylistShelf({
@@ -35,6 +36,7 @@ export function PlaylistShelf({
   onPlayAll,
   onShufflePlay,
   onEditPlaylist,
+  onAddSongs,
 }: PlaylistShelfProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -64,112 +66,99 @@ export function PlaylistShelf({
   if (expandedItem) {
     const t = expandedItem.theme || JACKET_THEMES.midnight;
     const isDarkSurface = t.dark || Boolean(expandedItem.coverImage);
+    const glassBg = isDarkSurface
+      ? "rgba(255, 255, 255, 0.13)"
+      : "rgba(10, 19, 31, 0.08)";
+    const glassBorder = isDarkSurface
+      ? "rgba(255, 255, 255, 0.24)"
+      : "rgba(10, 19, 31, 0.22)";
+    const fgColor = expandedItem.coverImage ? "#FFFFFF" : t.text;
+
     return (
-      <section aria-label="Playlist detail" className="morph-in shrink-0 max-w-[740px]">
-        <div className="flex flex-col sm:flex-row items-stretch gap-3 sm:h-[168px]">
-          <div className="sm:w-12 sm:h-full shrink-0 flex sm:flex-col items-center justify-start gap-1.5 overflow-x-auto sm:overflow-y-auto sm:overflow-x-hidden shelf-scroll pb-1.5 sm:pb-0 sm:border-r border-[var(--hairline)] sm:pr-1.5">
-            <div className="flex sm:flex-col items-center gap-1.5 shrink-0">
-              {items.map((item) => {
-                const active = item.id === expandedItem.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onOpenPlaylist(item.id)}
-                    style={
-                      active
-                        ? {
-                            backgroundColor: "var(--nav-active-bg)",
-                            color: "var(--nav-active-text)",
-                          }
-                        : undefined
-                    }
-                    className={`rail-btn px-2 py-1.5 rounded-lg text-[11px] font-bold transition-colors shrink-0 ${
-                      active
-                        ? "shadow-sm"
-                        : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-                    }`}
-                  >
-                    {item.name}
-                  </button>
-                );
-              })}
-            </div>
+      <section aria-label="Playlist detail" className="morph-in shrink-0 space-y-2.5 w-full">
+        {/* Clean Horizontal Playlist Switcher Bar (never rotated or clipped) */}
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5 overflow-x-auto shelf-scroll pb-0.5 min-w-0">
+            {items.map((item) => {
+              const active = item.id === expandedItem.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onOpenPlaylist(item.id)}
+                  style={
+                    active
+                      ? {
+                          backgroundColor: "var(--nav-active-bg)",
+                          color: "var(--nav-active-text)",
+                        }
+                      : undefined
+                  }
+                  className={`min-h-[30px] px-3 rounded-full text-xs font-semibold transition-colors shrink-0 ${
+                    active
+                      ? "shadow-sm"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                  }`}
+                >
+                  {item.name}
+                </button>
+              );
+            })}
           </div>
 
-          <div
-            style={{ background: t.bg, color: expandedItem.coverImage ? "#FFFFFF" : t.text }}
-            className={`relative overflow-hidden flex-1 min-w-0 rounded-tl-3xl rounded-r-2xl rounded-bl-2xl px-5 py-4 flex flex-col sm:flex-row items-center gap-4 sm:gap-5 shadow-[0_18px_32px_-14px_rgba(0,0,0,0.55)] ${
-              isDarkSurface ? "on-dark" : ""
-            }`}
+          <button
+            type="button"
+            onClick={onCloseExpanded}
+            aria-label="Back to playlist shelf"
+            className="min-h-[30px] px-3 rounded-full subtle-btn text-xs font-semibold shrink-0 transition-colors"
           >
-            {/* Top-right compact actions inside banner */}
-            <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1">
-              {expandedItem.isCustom && onEditPlaylist && (
-                <button
-                  type="button"
-                  onClick={() => onEditPlaylist(expandedItem.id)}
-                  style={{
-                    color: expandedItem.coverImage ? "#FFFFFF" : t.text,
-                    backgroundColor: isDarkSurface
-                      ? "rgba(255, 255, 255, 0.14)"
-                      : "rgba(10, 19, 31, 0.10)",
-                  }}
-                  className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold hover:opacity-85 transition-opacity"
-                >
-                  Edit
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onCloseExpanded}
-                aria-label="Close playlist detail"
-                style={{
-                  color: expandedItem.coverImage ? "#FFFFFF" : t.text,
-                  backgroundColor: isDarkSurface
-                    ? "rgba(255, 255, 255, 0.14)"
-                    : "rgba(10, 19, 31, 0.10)",
-                }}
-                className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold hover:opacity-85 transition-opacity"
-              >
-                &times; Close
-              </button>
-            </div>
+            &times; Shelf
+          </button>
+        </div>
 
-            {expandedItem.coverImage ? (
-              <>
-                <img
-                  src={expandedItem.coverImage}
-                  alt=""
-                  width={480}
-                  height={480}
-                  className="absolute inset-0 w-full h-full object-cover opacity-35 scale-105 blur-sm pointer-events-none"
-                />
-                <div
-                  className="absolute inset-0 bg-gradient-to-r from-[#0A131F]/85 via-[#0A131F]/70 to-[#0A131F]/55 pointer-events-none"
-                  aria-hidden="true"
-                />
-              </>
-            ) : (
-              <CoastalRelief
-                wave1={t.wave1}
-                wave2={t.wave2}
-                idSuffix={`exp-${expandedItem.id}`}
+        {/* Sleek Full-Width Compact Vinyl Banner */}
+        <div
+          style={{ background: t.bg, color: fgColor }}
+          className={`relative overflow-hidden w-full rounded-2xl border border-white/10 px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-[0_16px_32px_-16px_rgba(0,0,0,0.55)] ${
+            isDarkSurface ? "on-dark" : ""
+          }`}
+        >
+          {expandedItem.coverImage ? (
+            <>
+              <img
+                src={expandedItem.coverImage}
+                alt=""
+                width={480}
+                height={480}
+                className="absolute inset-0 w-full h-full object-cover opacity-35 scale-105 blur-md pointer-events-none"
               />
-            )}
-            <div className="jacket-sheen" />
+              <div
+                className="absolute inset-0 bg-gradient-to-r from-[#0A131F]/88 via-[#0A131F]/68 to-[#0A131F]/78 pointer-events-none"
+                aria-hidden="true"
+              />
+            </>
+          ) : (
+            <CoastalRelief
+              wave1={t.wave1}
+              wave2={t.wave2}
+              idSuffix={`exp-${expandedItem.id}`}
+            />
+          )}
+          <div className="jacket-sheen" />
 
-            <div className="relative flex items-center shrink-0 z-10 pr-6">
+          {/* Left: Compact Vinyl Sleeve + Playlist Identity */}
+          <div className="relative z-10 flex items-center gap-4 min-w-0">
+            <div className="relative flex items-center shrink-0 pr-5">
               <div
                 style={{ background: t.bg }}
-                className="w-20 h-20 sm:w-[92px] sm:h-[92px] rounded-xl shadow-[0_10px_18px_-6px_rgba(10,20,32,0.5)] border border-white/30 relative z-10 overflow-hidden flex items-end p-2"
+                className="w-[74px] h-[74px] rounded-xl shadow-[0_10px_18px_-6px_rgba(10,20,32,0.55)] border border-white/30 relative z-10 overflow-hidden flex items-end p-2"
               >
                 {expandedItem.coverImage ? (
                   <img
                     src={expandedItem.coverImage}
                     alt=""
-                    width={96}
-                    height={96}
+                    width={80}
+                    height={80}
                     className="absolute inset-0 w-full h-full object-cover"
                   />
                 ) : (
@@ -179,15 +168,15 @@ export function PlaylistShelf({
                       wave2={t.wave2}
                       idSuffix={`slv-${expandedItem.id}`}
                     />
-                    <span className="relative z-10 text-[9px] font-bold uppercase tracking-wider opacity-90 truncate">
+                    <span className="relative z-10 text-[8px] font-bold uppercase tracking-wider opacity-90 truncate">
                       {expandedItem.name}
                     </span>
                   </>
                 )}
-                <div className="jacket-spine" style={{ left: "6px" }} />
+                <div className="jacket-spine" style={{ left: "5px" }} />
                 <div className="jacket-sheen" />
               </div>
-              <div className="w-20 h-20 sm:w-[92px] sm:h-[92px] -ml-11 rounded-full relative z-0">
+              <div className="w-[74px] h-[74px] -ml-9 rounded-full relative z-0">
                 <VinylDisc
                   labelColor={t.labelColor}
                   spinning={isPlaying}
@@ -196,45 +185,77 @@ export function PlaylistShelf({
               </div>
             </div>
 
-            <div className="flex-1 min-w-0 text-center sm:text-left relative z-10 sm:pr-24">
-              <h2 className="heading-tight text-xl sm:text-2xl font-bold truncate">
+            <div className="min-w-0">
+              <span
+                style={{ backgroundColor: glassBg, borderColor: glassBorder }}
+                className="inline-block px-2 py-0.5 rounded-full border text-[10px] font-semibold uppercase tracking-wider opacity-85 mb-1"
+              >
+                {expandedItem.isCustom ? "Playlist" : "Library"}
+              </span>
+              <h2 className="heading-tight text-xl sm:text-2xl font-bold truncate leading-tight">
                 {expandedItem.name}
               </h2>
-              <p className="text-xs mt-0.5 opacity-90">
+              <p className="text-xs mt-0.5 opacity-85 font-medium">
                 {expandedItem.trackCount}{" "}
                 {expandedItem.trackCount === 1 ? "track" : "tracks"}
               </p>
-              <div className="mt-3 flex flex-wrap justify-center sm:justify-start gap-2">
-                <button
-                  type="button"
-                  disabled={expandedItem.trackCount === 0}
-                  onClick={() => onPlayAll(expandedItem.id)}
-                  style={{ backgroundColor: t.btnBg, color: t.btnText }}
-                  className="min-h-[38px] px-4 rounded-xl text-xs font-bold shadow-sm transition-transform active:scale-95 inline-flex items-center gap-1.5"
-                >
-                  <PlayIcon size={12} />
-                  <span>Play All</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={expandedItem.trackCount === 0}
-                  onClick={() => onShufflePlay(expandedItem.id)}
-                  style={{
-                    color: expandedItem.coverImage ? "#FFFFFF" : t.text,
-                    borderColor: isDarkSurface
-                      ? "rgba(255, 255, 255, 0.35)"
-                      : "rgba(10, 19, 31, 0.28)",
-                    backgroundColor: isDarkSurface
-                      ? "rgba(255, 255, 255, 0.12)"
-                      : "rgba(10, 19, 31, 0.08)",
-                  }}
-                  className="min-h-[38px] px-3.5 rounded-xl border text-xs font-bold transition-transform active:scale-95 hover:opacity-90 inline-flex items-center gap-1.5"
-                >
-                  <ShuffleIcon size={13} />
-                  <span>Shuffle</span>
-                </button>
-              </div>
             </div>
+          </div>
+
+          {/* Right: Single Clean Action Row (No Duplicated Buttons Below) */}
+          <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={expandedItem.trackCount === 0}
+              onClick={() => onPlayAll(expandedItem.id)}
+              style={{ backgroundColor: t.btnBg, color: t.btnText }}
+              className="min-h-[38px] px-4 rounded-xl text-xs font-bold shadow-sm transition-transform active:scale-95 inline-flex items-center gap-1.5"
+            >
+              <PlayIcon size={12} />
+              <span>Play All</span>
+            </button>
+            <button
+              type="button"
+              disabled={expandedItem.trackCount === 0}
+              onClick={() => onShufflePlay(expandedItem.id)}
+              style={{
+                color: fgColor,
+                borderColor: glassBorder,
+                backgroundColor: glassBg,
+              }}
+              className="min-h-[38px] px-3.5 rounded-xl border text-xs font-bold transition-transform active:scale-95 hover:opacity-90 inline-flex items-center gap-1.5"
+            >
+              <ShuffleIcon size={13} />
+              <span>Shuffle</span>
+            </button>
+            {expandedItem.isCustom && onAddSongs && (
+              <button
+                type="button"
+                onClick={() => onAddSongs(expandedItem.id)}
+                style={{
+                  color: fgColor,
+                  borderColor: glassBorder,
+                  backgroundColor: glassBg,
+                }}
+                className="min-h-[38px] px-3.5 rounded-xl border text-xs font-bold transition-transform active:scale-95 hover:opacity-90"
+              >
+                + Add Songs
+              </button>
+            )}
+            {expandedItem.isCustom && onEditPlaylist && (
+              <button
+                type="button"
+                onClick={() => onEditPlaylist(expandedItem.id)}
+                style={{
+                  color: fgColor,
+                  borderColor: glassBorder,
+                  backgroundColor: glassBg,
+                }}
+                className="min-h-[38px] px-3 rounded-xl border text-xs font-semibold transition-transform active:scale-95 hover:opacity-90"
+              >
+                Edit
+              </button>
+            )}
           </div>
         </div>
       </section>

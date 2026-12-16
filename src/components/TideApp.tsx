@@ -1540,6 +1540,7 @@ export function TideApp() {
                 }}
                 onPlayAll={handlePlayAllInPlaylist}
                 onShufflePlay={handleShufflePlayInPlaylist}
+                onAddSongs={(id) => setAddingSongsPlaylistId(id)}
                 onEditPlaylist={(id) => {
                   const found = playlists.find((p) => p.id === id) || null;
                   setEditingPlaylist(found);
@@ -1724,7 +1725,11 @@ export function TideApp() {
                         setIsShuffle(false);
                         playTrack(visibleTracks[0], visibleTracks);
                       }}
-                      className="min-h-[36px] px-3 rounded-xl subtle-btn text-xs font-semibold inline-flex items-center gap-1.5"
+                      className={`min-h-[36px] px-3 rounded-xl subtle-btn text-xs font-semibold items-center gap-1.5 ${
+                        activeNav === "home" && expandedPlaylistId
+                          ? "inline-flex lg:hidden"
+                          : "inline-flex"
+                      }`}
                     >
                       <PlayIcon size={11} />
                       <span>Play</span>
@@ -1739,7 +1744,11 @@ export function TideApp() {
                           ];
                         playTrack(pick, visibleTracks);
                       }}
-                      className="min-h-[36px] px-3 rounded-xl subtle-btn text-xs font-semibold inline-flex items-center gap-1.5"
+                      className={`min-h-[36px] px-3 rounded-xl subtle-btn text-xs font-semibold items-center gap-1.5 ${
+                        activeNav === "home" && expandedPlaylistId
+                          ? "inline-flex lg:hidden"
+                          : "inline-flex"
+                      }`}
                     >
                       <ShuffleIcon size={13} />
                       <span>Shuffle</span>
@@ -1756,7 +1765,9 @@ export function TideApp() {
                         backgroundColor: "var(--nav-active-bg)",
                         color: "var(--nav-active-text)",
                       }}
-                      className="min-h-[36px] px-3 rounded-xl text-xs font-bold"
+                      className={`min-h-[36px] px-3 rounded-xl text-xs font-bold ${
+                        activeNav === "home" && expandedPlaylistId ? "lg:hidden" : ""
+                      }`}
                     >
                       + Add Songs
                     </button>
@@ -1767,7 +1778,9 @@ export function TideApp() {
                         setEditingPlaylist(found);
                         setPlaylistModalOpen(true);
                       }}
-                      className="min-h-[36px] px-3 rounded-xl subtle-btn text-xs font-semibold"
+                      className={`min-h-[36px] px-3 rounded-xl subtle-btn text-xs font-semibold ${
+                        activeNav === "home" && expandedPlaylistId ? "lg:hidden" : ""
+                      }`}
                     >
                       Edit
                     </button>
