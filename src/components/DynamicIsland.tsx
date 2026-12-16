@@ -1,29 +1,53 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AmbientMode, DriveTrack } from "@/types/music";
-import { loadIslandPos, saveIslandPos } from "@/lib/storage";
 import {
-  CheckIcon,
+  loadIslandPos,
+  loadLyricsPref,
+  saveIslandPos,
+  saveLyricsPref,
+} from "@/lib/storage";
+import {
   ChevronUpIcon,
-  DownloadIcon,
   HeartIcon,
-  LyricsIcon,
   NextIcon,
   PauseIcon,
   PlayIcon,
   PopoutIcon,
   PrevIcon,
-  QueueIcon,
-  RepeatIcon,
-  ShuffleIcon,
-  TimerIcon,
-  VolumeIcon,
-  WavesIcon,
+  SearchIcon,
 } from "./Icons";
-import { IslandLyricsPanel } from "./IslandLyricsPanel";
 
 type IslandMode = "compact" | "expanded" | "hidden";
+const TOTAL_PAGES = 4;
+
+interface LyricsCandidate {
+  id: number;
+  trackName: string;
+  artistName: string;
+  duration: number | null;
+  syncedLyrics: string | null;
+  plainLyrics: string | null;
+}
+
+interface LyricsResponse {
+  found: boolean;
+  trackName?: string;
+  artistName?: string;
+  duration?: number | null;
+  syncedLyrics?: string | null;
+  plainLyrics?: string | null;
+  candidates?: LyricsCandidate[];
+  error?: string;
+}
+
+interface ParsedLine {
+  timeSec: number;
+  text: string;
+}
+
+const sessionLyricsCache = new Map<string, LyricsResponse>();
 
 interface DynamicIslandProps {
   currentTrack: DriveTrack | null;
@@ -60,11 +84,58 @@ interface DynamicIslandProps {
   onToggleTrackOffline?: () => void;
 }
 
-function formatTime(sec: number): string {
-  if (!Number.isFinite(sec) || sec < 0) return "0:00";
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${m}:${s < 10 ? "0" : ""}${s}`;
+function formatClock(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return "00:00";
+  const total = Math.floor(sec);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function parseLrc(lrc: string | null | undefined): ParsedLine[] {
+  if (!lrc) return [];
+  const lines: ParsedLine[] = [];
+  const regex = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
+
+  for (const rawLine of lrc.split(/\r?\n/)) {
+    const timestamps: number[] = [];
+    let match: RegExpExecArray | null;
+    regex.lastIndex = 0;
+    while ((match = regex.exec(rawLine)) !== null) {
+      const mins = Number(match[1]);
+      const secs = Number(match[2]);
+      const fracRaw = match[3] || "0";
+      const frac = Number(fracRaw) / Math.pow(10, fracRaw.length);
+      timestamps.push(mins * 60 + secs + frac);
+    }
+    const text = rawLine.replace(regex, "").trim();
+    if (timestamps.length === 0) continue;
+    for (const timeSec of timestamps) {
+      lines.push({ timeSec, text: text || "..." });
+    }
+  }
+
+  return lines.sort((a, b) => a.timeSec - b.timeSec);
+}
+
+function QuoteBubbleIcon({ filled = false }: { filled?: boolean }) {
+  return (
+    <svg width={16} height={15} viewBox="0 0 17 16" fill="none" aria-hidden="true">
+      <path
+        d="M3 1.8h11a1.8 1.8 0 0 1 1.8 1.8v6.8A1.8 1.8 0 0 1 14 12.2H8.2L4.2 15v-2.8H3A1.8 1.8 0 0 1 1.2 10.4V3.6A1.8 1.8 0 0 1 3 1.8Z"
+        fill={filled ? "currentColor" : "none"}
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M6.2 5.4v2.1c0 .6-.4 1.1-1 1.3M10.4 5.4v2.1c0 .6-.4 1.1-1 1.3"
+        stroke={filled ? "#09111C" : "currentColor"}
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
 }
 
 export function DynamicIsland({
@@ -102,18 +173,31 @@ export function DynamicIsland({
   onToggleTrackOffline,
 }: DynamicIslandProps) {
   const [mode, setMode] = useState<IslandMode>("compact");
+  const [pageIdx, setPageIdx] = useState(0); // 0=Player, 1=Sound/Ambient, 2=Queue, 3=Sleep
+  const [slideDir, setSlideDir] = useState<"next" | "prev">("next");
+  const [lyricsOn, setLyricsOn] = useState(false); // Default OFF (optional!)
   const [hiddenSide, setHiddenSide] = useState<"left" | "right">("right");
   const [coords, setCoords] = useState<{ x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [willDock, setWillDock] = useState(false);
-  const [showQueue, setShowQueue] = useState(false);
-  const [showSleepMenu, setShowSleepMenu] = useState(false);
-  const [showAmbientMenu, setShowAmbientMenu] = useState(false);
-  const [showLyrics, setShowLyrics] = useState(false);
   const [lastNonZeroVol, setLastNonZeroVol] = useState(0.85);
+
+  // Lyrics state (anti-glitch VBR guard + async sequence guard + saved prefs)
+  const [lyricsLoading, setLyricsLoading] = useState(false);
+  const [lyricsResult, setLyricsResult] = useState<LyricsResponse | null>(null);
+  const [candidateIdx, setCandidateIdx] = useState(0);
+  const [offsetSec, setOffsetSec] = useState(0);
+  const [showLyrSearch, setShowLyrSearch] = useState(false);
+  const [manualQuery, setManualQuery] = useState("");
+
+  const fetchedTrackIdRef = useRef("");
+  const fetchedHadDurationRef = useRef(false);
+  const fetchedQueryRef = useRef("");
+  const fetchSeqRef = useRef(0);
 
   const islandRef = useRef<HTMLDivElement | null>(null);
   const suppressClickRef = useRef(false);
+  const touchSwipeRef = useRef<{ x: number; y: number } | null>(null);
   const dragRef = useRef<{
     id: number;
     sx: number;
@@ -124,24 +208,26 @@ export function DynamicIsland({
     dockSide: "left" | "right" | null;
   } | null>(null);
 
-  const clampPoint = useCallback((x: number, y: number, elWidth: number, elHeight: number) => {
-    const pad = 12;
-    const isMobile = window.innerWidth < 1024;
-    const bottomReserve = isMobile ? 76 : pad;
-    const maxX = Math.max(pad, window.innerWidth - elWidth - pad);
-    const maxY = Math.max(pad, window.innerHeight - elHeight - bottomReserve);
-    return {
-      x: Math.min(Math.max(pad, x), maxX),
-      y: Math.min(Math.max(pad, y), maxY),
-    };
-  }, []);
+  const clampPoint = useCallback(
+    (x: number, y: number, elWidth: number, elHeight: number) => {
+      const pad = 12;
+      const isMobile = window.innerWidth < 1024;
+      const bottomReserve = isMobile ? 74 : pad;
+      const maxX = Math.max(pad, window.innerWidth - elWidth - pad);
+      const maxY = Math.max(pad, window.innerHeight - elHeight - bottomReserve);
+      return {
+        x: Math.min(Math.max(pad, x), maxX),
+        y: Math.min(Math.max(pad, y), maxY),
+      };
+    },
+    []
+  );
 
   useEffect(() => {
     const saved = loadIslandPos();
     if (saved) {
-      // On mobile, use the clean default position above bottom nav rather than desktop-saved coords
       if (window.innerWidth >= 1024) {
-        const clamped = clampPoint(saved.x, saved.y, 360, 56);
+        const clamped = clampPoint(saved.x, saved.y, 360, 52);
         setCoords(clamped);
       }
       if (saved.hiddenSide) setHiddenSide(saved.hiddenSide);
@@ -171,7 +257,7 @@ export function DynamicIsland({
     if (mode === "hidden") return;
     const raf = window.requestAnimationFrame(() => clampCoords());
     return () => window.cancelAnimationFrame(raf);
-  }, [mode, showQueue, showSleepMenu, showAmbientMenu, showLyrics, clampCoords]);
+  }, [mode, pageIdx, lyricsOn, showLyrSearch, clampCoords]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -181,21 +267,198 @@ export function DynamicIsland({
         setMode((prev) => (prev === "hidden" ? "compact" : "hidden"));
       } else if (e.key === "Escape" && mode === "expanded") {
         setMode("compact");
-        setShowQueue(false);
-        setShowSleepMenu(false);
-        setShowAmbientMenu(false);
-        setShowLyrics(false);
+        setShowLyrSearch(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mode]);
 
+  // ==================== SYNCED LYRICS LOADER (SHARED BY COMPACT PILL & EXPANDED) ====================
+  const fetchLyrics = useCallback(
+    async (track: DriveTrack, forceManualQuery?: string) => {
+      const pref = loadLyricsPref(track.id);
+      setOffsetSec(pref.offsetSec);
+      const hasDur = duration > 0;
+      const durKey = hasDur ? Math.round(duration) : 0;
+      const qToUse =
+        typeof forceManualQuery === "string"
+          ? forceManualQuery
+          : pref.query || "";
+
+      const sameReady =
+        typeof forceManualQuery !== "string" &&
+        track.id === fetchedTrackIdRef.current &&
+        qToUse === fetchedQueryRef.current &&
+        (fetchedHadDurationRef.current || !hasDur);
+
+      if (sameReady) return;
+
+      fetchedTrackIdRef.current = track.id;
+      fetchedHadDurationRef.current = hasDur;
+      fetchedQueryRef.current = qToUse;
+
+      const cacheKey = `${track.id}:${durKey}:${qToUse}`;
+      if (qToUse) setManualQuery(qToUse);
+      else setManualQuery("");
+
+      const pickSavedIdx = (resp: LyricsResponse, savedId?: number): number => {
+        const list = resp.candidates || [];
+        if (savedId && list.length > 0) {
+          const foundIdx = list.findIndex((c) => c.id === savedId);
+          if (foundIdx >= 0) return foundIdx;
+        }
+        return 0;
+      };
+
+      if (typeof forceManualQuery !== "string" && sessionLyricsCache.has(cacheKey)) {
+        fetchSeqRef.current += 1;
+        const cached = sessionLyricsCache.get(cacheKey)!;
+        setLyricsResult(cached);
+        setCandidateIdx(pickSavedIdx(cached, pref.candidateId));
+        setLyricsLoading(false);
+        return;
+      }
+
+      const seq = ++fetchSeqRef.current;
+      setLyricsLoading(true);
+      setLyricsResult(null);
+
+      const params = qToUse
+        ? new URLSearchParams({ q: qToUse })
+        : new URLSearchParams({
+            title: track.title,
+            artist: track.artist,
+          });
+      if (durKey > 0) params.set("duration", String(durKey));
+
+      try {
+        const res = await fetch(`/api/lyrics?${params.toString()}`, {
+          cache: "no-store",
+        });
+        const data = (await res.json()) as LyricsResponse;
+        if (seq !== fetchSeqRef.current) return;
+
+        sessionLyricsCache.set(cacheKey, data);
+        setLyricsResult(data);
+
+        if (typeof forceManualQuery === "string") {
+          setCandidateIdx(0);
+          const firstId = data.candidates?.[0]?.id;
+          saveLyricsPref(track.id, { query: forceManualQuery, candidateId: firstId });
+          if (data.found) setShowLyrSearch(false);
+        } else {
+          setCandidateIdx(pickSavedIdx(data, pref.candidateId));
+        }
+      } catch {
+        if (seq !== fetchSeqRef.current) return;
+        setLyricsResult({ found: false, error: "Unable to load lyrics." });
+      } finally {
+        if (seq === fetchSeqRef.current) setLyricsLoading(false);
+      }
+    },
+    [duration]
+  );
+
+  useEffect(() => {
+    if (!lyricsOn) return;
+    if (!currentTrack) {
+      fetchSeqRef.current += 1;
+      fetchedTrackIdRef.current = "";
+      fetchedHadDurationRef.current = false;
+      setLyricsResult(null);
+      setLyricsLoading(false);
+      return;
+    }
+
+    const hasDur = duration > 0;
+    const needFetch =
+      currentTrack.id !== fetchedTrackIdRef.current ||
+      (!fetchedHadDurationRef.current && hasDur);
+
+    if (needFetch) {
+      void fetchLyrics(currentTrack);
+    }
+  }, [lyricsOn, currentTrack, duration, fetchLyrics]);
+
+  const candidates = lyricsResult?.candidates || [];
+  const activeCandidate = useMemo(() => {
+    if (candidates[candidateIdx]) return candidates[candidateIdx];
+    if (lyricsResult?.found) {
+      return {
+        id: 0,
+        trackName: lyricsResult.trackName || currentTrack?.title || "",
+        artistName: lyricsResult.artistName || currentTrack?.artist || "",
+        duration: lyricsResult.duration ?? null,
+        syncedLyrics: lyricsResult.syncedLyrics || null,
+        plainLyrics: lyricsResult.plainLyrics || null,
+      };
+    }
+    return null;
+  }, [candidates, candidateIdx, lyricsResult, currentTrack]);
+
+  const syncedLines = useMemo(
+    () => parseLrc(activeCandidate?.syncedLyrics),
+    [activeCandidate?.syncedLyrics]
+  );
+
+  const activeLineIdx = useMemo(() => {
+    if (syncedLines.length === 0) return -1;
+    const effective = currentTime + offsetSec + 0.15;
+    let idx = -1;
+    for (let i = 0; i < syncedLines.length; i += 1) {
+      if (effective >= syncedLines[i].timeSec) idx = i;
+      else break;
+    }
+    return idx;
+  }, [syncedLines, currentTime, offsetSec]);
+
+  const prevLyricLine = activeLineIdx > 0 ? syncedLines[activeLineIdx - 1] : null;
+  const activeLyricLine =
+    syncedLines.length > 0
+      ? syncedLines[activeLineIdx >= 0 ? activeLineIdx : 0]
+      : null;
+  const nextLyricLine =
+    syncedLines.length > 0
+      ? syncedLines[activeLineIdx >= 0 ? activeLineIdx + 1 : 1] || null
+      : null;
+
+  const cycleVersion = () => {
+    if (!currentTrack || candidates.length <= 1) return;
+    const nextIdx = (candidateIdx + 1) % candidates.length;
+    setCandidateIdx(nextIdx);
+    const chosen = candidates[nextIdx];
+    if (chosen) saveLyricsPref(currentTrack.id, { candidateId: chosen.id });
+  };
+
+  const nudgeOffset = (delta: number) => {
+    if (!currentTrack) return;
+    setOffsetSec((prev) => {
+      const next = Math.max(-60, Math.min(60, Math.round((prev + delta) * 10) / 10));
+      saveLyricsPref(currentTrack.id, { offsetSec: next });
+      return next;
+    });
+  };
+
+  const resetOffset = () => {
+    if (!currentTrack) return;
+    setOffsetSec(0);
+    saveLyricsPref(currentTrack.id, { offsetSec: 0 });
+  };
+
+  const handleManualLyricsSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = manualQuery.trim();
+    if (!q || !currentTrack) return;
+    void fetchLyrics(currentTrack, q);
+  };
+
+  // ==================== DRAG & EDGE AUTO-HIDE ====================
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // On mobile expanded mode, reserve touch gestures for horizontal carousel swiping
+    if (mode === "expanded" && e.pointerType === "touch") return;
     const target = e.target as HTMLElement;
     if (target.closest("input, select, textarea, a")) return;
-    // Let all buttons respond immediately without drag interference;
-    // in compact mode keep the title pill button draggable, in expanded mode drag via header/surface.
     const btn = target.closest("button");
     if (btn && !btn.dataset.dragHandle) return;
     const el = islandRef.current;
@@ -213,7 +476,7 @@ export function DynamicIsland({
   };
 
   useEffect(() => {
-    const EDGE_THRESHOLD = 28;
+    const EDGE_THRESHOLD = 26;
 
     const onMove = (e: PointerEvent) => {
       const drag = dragRef.current;
@@ -230,7 +493,7 @@ export function DynamicIsland({
 
       const r = el.getBoundingClientRect();
       const rawX = drag.ox + dx;
-      const bottomReserve = window.innerWidth < 1024 ? 76 : 12;
+      const bottomReserve = window.innerWidth < 1024 ? 74 : 12;
       const nextY = Math.min(
         Math.max(12, drag.oy + dy),
         Math.max(12, window.innerHeight - r.height - bottomReserve)
@@ -245,10 +508,10 @@ export function DynamicIsland({
       const clampedX = Math.min(Math.max(0, rawX), window.innerWidth - r.width);
       setCoords({ x: clampedX, y: nextY });
 
-      const nearLeft = rawX <= EDGE_THRESHOLD || e.clientX <= 36;
+      const nearLeft = rawX <= EDGE_THRESHOLD || e.clientX <= 34;
       const nearRight =
         rawX + r.width >= window.innerWidth - EDGE_THRESHOLD ||
-        e.clientX >= window.innerWidth - 36;
+        e.clientX >= window.innerWidth - 34;
 
       if (nearLeft) {
         drag.dockSide = "left";
@@ -278,13 +541,12 @@ export function DynamicIsland({
           const side = drag.dockSide;
           setHiddenSide(side);
           setMode("hidden");
-          setShowQueue(false);
-          setShowSleepMenu(false);
-          setShowAmbientMenu(false);
-          setShowLyrics(false);
           saveIslandPos({
             x: side === "left" ? 28 : Math.max(28, window.innerWidth - 384),
-            y: Math.min(Math.max(56, drag.oy + (e.clientY - drag.sy)), window.innerHeight - 104),
+            y: Math.min(
+              Math.max(56, drag.oy + (e.clientY - drag.sy)),
+              window.innerHeight - 104
+            ),
             hiddenSide: side,
           });
         } else {
@@ -308,9 +570,52 @@ export function DynamicIsland({
     };
   }, [mode, hiddenSide]);
 
+  // Mobile horizontal touch swipe between carousel pages
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (mode !== "expanded" || e.touches.length !== 1) return;
+    const target = e.target as HTMLElement;
+    if (target.closest("input[type='range'], input[type='text']")) return;
+    touchSwipeRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+    };
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchSwipeRef.current;
+    touchSwipeRef.current = null;
+    if (!start || mode !== "expanded" || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = e.changedTouches[0].clientY - start.y;
+    if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+      if (dx < 0) goNextPage();
+      else goPrevPage();
+    }
+  };
+
+  const goPrevPage = () => {
+    setSlideDir("prev");
+    setPageIdx((p) => (p - 1 + TOTAL_PAGES) % TOTAL_PAGES);
+  };
+
+  const goNextPage = () => {
+    setSlideDir("next");
+    setPageIdx((p) => (p + 1) % TOTAL_PAGES);
+  };
+
+  const goToPage = (idx: number) => {
+    if (idx === pageIdx) return;
+    setSlideDir(idx > pageIdx ? "next" : "prev");
+    setPageIdx(idx);
+  };
+
   const restoreFromEdge = () => {
     if (suppressClickRef.current) return;
     setMode("compact");
+    if (window.innerWidth < 1024) {
+      setCoords(null);
+      return;
+    }
     const compactW = Math.min(window.innerWidth * 0.94, 356);
     const nextX =
       hiddenSide === "left"
@@ -338,9 +643,22 @@ export function DynamicIsland({
       : currentTrack.artist
     : "Choose a track to play";
 
+  const remainingSec = duration > 0 ? Math.max(0, duration - currentTime) : 0;
+  const showCompactLiveLyric =
+    mode === "compact" && lyricsOn && Boolean(activeLyricLine?.text);
+  const isSplitDesktopLyrics = mode === "expanded" && lyricsOn && pageIdx === 0;
+  const slideAnimClass =
+    slideDir === "next" ? "island-slide-next" : "island-slide-prev";
+
   const hiddenStyle: React.CSSProperties =
     mode === "hidden" && coords
-      ? { top: `${Math.min(Math.max(56, coords.y), typeof window !== "undefined" ? window.innerHeight - 104 : 300)}px`, transform: "none" }
+      ? {
+          top: `${Math.min(
+            Math.max(56, coords.y),
+            typeof window !== "undefined" ? window.innerHeight - 104 : 300
+          )}px`,
+          transform: "none",
+        }
       : {};
 
   const customStyle: React.CSSProperties =
@@ -374,7 +692,133 @@ export function DynamicIsland({
     );
   }
 
-  const hasSidePanel = showLyrics || showAmbientMenu || showSleepMenu || showQueue;
+  const renderCinemaLyricsContent = () => (
+    <div className="space-y-1.5" onPointerDown={(e) => e.stopPropagation()}>
+      {/* Compact sync tools bar */}
+      <div className="flex items-center justify-between gap-1.5">
+        <div className="flex items-center gap-1 min-w-0">
+          {candidates.length > 1 ? (
+            <button
+              type="button"
+              onClick={cycleVersion}
+              aria-label="Switch lyrics version"
+              className="h-6 px-2 rounded-md bg-white/10 hover:bg-white/20 text-[10px] font-bold text-[#F4F1EC] truncate"
+            >
+              V{candidateIdx + 1}/{candidates.length}
+              {activeCandidate?.duration
+                ? ` · ${formatClock(activeCandidate.duration)}`
+                : ""}
+            </button>
+          ) : (
+            <span className="text-[10px] font-semibold text-[#6F9FC8]">
+              Synced Lyrics
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowLyrSearch((v) => !v)}
+            aria-label="Search lyrics manually"
+            className="w-6 h-6 rounded-md flex items-center justify-center hover:bg-white/15 text-[#A9BCCF] hover:text-white shrink-0"
+          >
+            <SearchIcon size={11} />
+          </button>
+        </div>
+
+        {syncedLines.length > 0 && (
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => nudgeOffset(-0.5)}
+              aria-label="Delay lyrics 0.5 seconds"
+              className="h-6 px-1.5 rounded-md bg-white/10 hover:bg-white/20 text-[10px] font-bold text-[#F4F1EC] tabular-nums"
+            >
+              -0.5s
+            </button>
+            <button
+              type="button"
+              onClick={resetOffset}
+              disabled={offsetSec === 0}
+              aria-label="Reset lyrics offset"
+              className="h-6 min-w-[34px] px-1 rounded-md bg-white/10 hover:bg-white/20 text-[10px] font-bold text-[#F4F1EC] tabular-nums"
+            >
+              {offsetSec > 0 ? `+${offsetSec.toFixed(1)}s` : `${offsetSec.toFixed(1)}s`}
+            </button>
+            <button
+              type="button"
+              onClick={() => nudgeOffset(0.5)}
+              aria-label="Advance lyrics 0.5 seconds"
+              className="h-6 px-1.5 rounded-md bg-white/10 hover:bg-white/20 text-[10px] font-bold text-[#F4F1EC] tabular-nums"
+            >
+              +0.5s
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Optional manual search bar */}
+      {(showLyrSearch || (!lyricsLoading && !activeCandidate)) && (
+        <form onSubmit={handleManualLyricsSearch} className="flex items-center gap-1.5">
+          <label htmlFor="mobile-lyrics-search" className="sr-only">
+            Search lyrics manually
+          </label>
+          <input
+            id="mobile-lyrics-search"
+            type="text"
+            value={manualQuery}
+            onChange={(e) => setManualQuery(e.target.value)}
+            placeholder="Search song title..."
+            className="flex-1 min-w-0 h-7 px-2 rounded-md bg-white/10 border border-white/15 text-[11px] text-white placeholder:text-[#A9BCCF]"
+          />
+          <button
+            type="submit"
+            disabled={!manualQuery.trim() || lyricsLoading}
+            className="h-7 px-2.5 rounded-md bg-white/15 hover:bg-white/25 text-[11px] font-bold text-white shrink-0"
+          >
+            Find
+          </button>
+        </form>
+      )}
+
+      {/* Cinema 3-line view */}
+      {lyricsLoading ? (
+        <p className="py-3 text-center text-xs text-[#A9BCCF]" role="status">
+          Finding lyrics...
+        </p>
+      ) : syncedLines.length > 0 && activeLyricLine ? (
+        <div key={activeLineIdx} className="lyric-glide space-y-0.5 py-0.5">
+          {prevLyricLine && (
+            <button
+              type="button"
+              onClick={() => onSeek(Math.max(0, prevLyricLine.timeSec - offsetSec))}
+              className="block w-full text-left text-[11px] font-medium text-[#A9BCCF]/50 truncate hover:text-[#A9BCCF]"
+            >
+              {prevLyricLine.text}
+            </button>
+          )}
+          <p className="text-[13px] font-bold text-white leading-snug line-clamp-2">
+            {activeLyricLine.text}
+          </p>
+          {nextLyricLine && (
+            <button
+              type="button"
+              onClick={() => onSeek(Math.max(0, nextLyricLine.timeSec - offsetSec))}
+              className="block w-full text-left text-[11.5px] font-medium text-[#A9BCCF] truncate hover:text-white"
+            >
+              {nextLyricLine.text}
+            </button>
+          )}
+        </div>
+      ) : activeCandidate?.plainLyrics ? (
+        <pre className="max-h-[96px] overflow-y-auto shelf-scroll whitespace-pre-wrap font-sans text-[11px] leading-relaxed text-[#E2E8F0]">
+          {activeCandidate.plainLyrics}
+        </pre>
+      ) : (
+        <p className="py-2 text-center text-xs text-[#A9BCCF]">
+          {lyricsResult?.error || "No lyrics found. Try searching above."}
+        </p>
+      )}
+    </div>
+  );
 
   return (
     <div
@@ -382,19 +826,22 @@ export function DynamicIsland({
       role="region"
       aria-label="Dynamic Island music player"
       onPointerDown={handlePointerDown}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
       style={customStyle}
       className={`nai-island on-dark ${
         coords ? "island-custom-pos" : "island-default-pos"
       } ${isDragging ? "is-dragging" : ""} ${willDock ? "will-dock" : ""} ${
         mode === "compact"
-          ? "rounded-full px-2.5 py-1.5 w-[min(94vw,356px)]"
-          : hasSidePanel
-          ? "rounded-[26px] p-4 w-[min(94vw,376px)] sm:w-[min(94vw,644px)]"
-          : "rounded-[26px] p-4 w-[min(94vw,376px)]"
+          ? "rounded-full px-3 py-1.5 w-[min(94vw,356px)]"
+          : isSplitDesktopLyrics
+          ? "rounded-[24px] px-3 py-2.5 w-[min(94vw,368px)] sm:w-[min(94vw,596px)]"
+          : "rounded-[24px] px-2.5 py-2.5 w-[min(94vw,368px)] sm:w-[min(94vw,436px)]"
       }`}
     >
       {mode === "compact" ? (
-        <div className="flex items-center justify-between gap-2">
+        /* ==================== COMPACT PILL (46px TALL: TRACK OR LIVE LYRIC) ==================== */
+        <div className="flex items-center justify-between gap-2 min-h-[34px]">
           <button
             type="button"
             data-drag-handle="true"
@@ -402,476 +849,561 @@ export function DynamicIsland({
               if (!suppressClickRef.current) setMode("expanded");
             }}
             aria-label="Expand Dynamic Island"
-            className="flex items-center gap-2.5 min-w-0 flex-1 text-left min-h-[38px] pl-2"
+            className={`flex items-center gap-2 min-w-0 flex-1 min-h-[34px] pl-1 ${
+              showCompactLiveLyric ? "justify-center text-center" : "text-left"
+            }`}
           >
-            {isPlaying && (
-              <span
-                className="inline-flex items-center gap-0.5 eq-playing shrink-0"
-                aria-hidden="true"
-              >
-                <span className="eq-bar" />
-                <span className="eq-bar" />
-                <span className="eq-bar" />
-              </span>
+            {showCompactLiveLyric ? (
+              <>
+                <span className="text-xs font-bold text-[#6F9FC8] shrink-0" aria-hidden="true">
+                  &#9834;
+                </span>
+                <span
+                  key={activeLineIdx}
+                  className="lyric-glide text-xs font-bold truncate text-white"
+                >
+                  {activeLyricLine?.text}
+                </span>
+              </>
+            ) : (
+              <>
+                {isPlaying ? (
+                  <span
+                    className="inline-flex items-center gap-0.5 eq-playing shrink-0"
+                    aria-hidden="true"
+                  >
+                    <span className="eq-bar" />
+                    <span className="eq-bar" />
+                    <span className="eq-bar" />
+                  </span>
+                ) : (
+                  <span
+                    className="w-2 h-2 rounded-full bg-[#6F9FC8]/65 shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="text-xs font-semibold truncate flex-1 text-[var(--island-text)]">
+                  {title}
+                </span>
+              </>
             )}
-            <span className="text-xs font-semibold truncate flex-1 text-[var(--island-text)]">
-              {title}
-            </span>
           </button>
 
           <div className="flex items-center gap-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={onPrev}
-              disabled={!currentTrack}
-              aria-label="Previous track"
-              className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10 transition-colors text-[var(--island-text)]"
-            >
-              <PrevIcon size={13} />
-            </button>
-            <button
-              type="button"
-              onClick={onTogglePlay}
-              disabled={!currentTrack}
-              aria-label={isPlaying ? "Pause" : "Play"}
-              style={{
-                backgroundColor: "var(--island-accent)",
-                color: "var(--island-accent-ink)",
-              }}
-              className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 hover:opacity-90 transition-opacity"
-            >
-              {isPlaying ? <PauseIcon size={13} /> : <PlayIcon size={13} />}
-            </button>
-            <button
-              type="button"
-              onClick={onNext}
-              disabled={!currentTrack}
-              aria-label="Next track"
-              className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10 transition-colors text-[var(--island-text)]"
-            >
-              <NextIcon size={13} />
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className={hasSidePanel ? "flex flex-col sm:flex-row sm:items-stretch gap-3.5" : ""}>
-          <div className={hasSidePanel ? "space-y-3 sm:w-[318px] shrink-0" : "space-y-3"}>
-          {/* Header */}
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-bold truncate text-[var(--island-text)]">
-                {title}
-              </p>
-              <p className="text-[11px] truncate text-[var(--island-muted)]">
-                {artist}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-1 shrink-0">
-              {pipSupported && onTogglePip && (
-                <button
-                  type="button"
-                  onClick={onTogglePip}
-                  aria-label={
-                    pipActive
-                      ? "Close floating mini window"
-                      : "Open always-on-top mini window"
-                  }
-                  title={pipActive ? "Close mini window" : "Always-on-top mini window"}
-                  className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10"
-                  style={{ color: pipActive ? "#6F9FC8" : "var(--island-muted)" }}
-                >
-                  <PopoutIcon size={15} />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("compact");
-                  setShowQueue(false);
-                  setShowSleepMenu(false);
-                  setShowAmbientMenu(false);
-                  setShowLyrics(false);
-                }}
-                aria-label="Collapse Dynamic Island"
-                className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 text-[var(--island-muted)] shrink-0"
-                title="Collapse (Esc)"
-              >
-                <ChevronUpIcon />
-              </button>
-            </div>
-          </div>
-
-          {/* Seekbar */}
-          <div className="flex items-center gap-2.5">
-            <span className="text-[11px] tabular-nums w-8 text-right text-[var(--island-muted)]">
-              {formatTime(currentTime)}
-            </span>
-            <label htmlFor="nai-seek-input" className="sr-only">
-              Seek track position
-            </label>
-            <input
-              id="nai-seek-input"
-              type="range"
-              min={0}
-              max={duration > 0 ? Math.floor(duration) : 100}
-              value={duration > 0 ? Math.min(Math.floor(currentTime), Math.floor(duration)) : 0}
-              disabled={!currentTrack || duration <= 0}
-              onChange={(e) => onSeek(Number(e.target.value))}
-              className="nai-seek flex-1"
-            />
-            <span className="text-[11px] tabular-nums w-8 text-[var(--island-muted)]">
-              {formatTime(duration)}
-            </span>
-          </div>
-
-          {/* Transport Row */}
-          <div className="flex items-center justify-between px-1">
-            <button
-              type="button"
-              onClick={onToggleShuffle}
-              aria-pressed={isShuffle}
-              aria-label="Toggle shuffle"
-              className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10"
-              style={{ color: isShuffle ? "#6F9FC8" : "var(--island-muted)" }}
-            >
-              <ShuffleIcon />
-            </button>
-
-            <div className="flex items-center gap-3">
+            {!showCompactLiveLyric && (
               <button
                 type="button"
                 onClick={onPrev}
                 disabled={!currentTrack}
                 aria-label="Previous track"
-                className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 text-[var(--island-text)]"
+                className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-white/10 transition-colors text-[var(--island-text)]"
               >
-                <PrevIcon size={16} />
+                <PrevIcon size={12} />
               </button>
-              <button
-                type="button"
-                onClick={onTogglePlay}
-                disabled={!currentTrack}
-                aria-label={isPlaying ? "Pause" : "Play"}
-                style={{
-                  backgroundColor: "var(--island-accent)",
-                  color: "var(--island-accent-ink)",
-                }}
-                className="w-11 h-11 rounded-full flex items-center justify-center hover:opacity-90 transition-opacity shadow-sm"
-              >
-                {isPlaying ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
-              </button>
+            )}
+            <button
+              type="button"
+              onClick={onTogglePlay}
+              disabled={!currentTrack}
+              aria-label={isPlaying ? "Pause" : "Play"}
+              style={
+                showCompactLiveLyric
+                  ? undefined
+                  : {
+                      backgroundColor: "var(--island-accent)",
+                      color: "var(--island-accent-ink)",
+                    }
+              }
+              className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-opacity ${
+                showCompactLiveLyric
+                  ? "bg-white/12 hover:bg-white/22 text-white"
+                  : "hover:opacity-90"
+              }`}
+            >
+              {isPlaying ? <PauseIcon size={12} /> : <PlayIcon size={12} />}
+            </button>
+            {!showCompactLiveLyric && (
               <button
                 type="button"
                 onClick={onNext}
                 disabled={!currentTrack}
                 aria-label="Next track"
-                className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 text-[var(--island-text)]"
+                className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-white/10 transition-colors text-[var(--island-text)]"
               >
-                <NextIcon size={16} />
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={onToggleRepeat}
-              aria-pressed={isRepeat}
-              aria-label="Toggle repeat"
-              className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10"
-              style={{ color: isRepeat ? "#6F9FC8" : "var(--island-muted)" }}
-            >
-              <RepeatIcon />
-            </button>
-          </div>
-
-          {/* Volume + Favorite Row */}
-          <div className="pt-2.5 border-t border-white/10 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 flex-1">
-              <button
-                type="button"
-                onClick={handleToggleMute}
-                aria-label={volume === 0 ? "Unmute" : "Mute"}
-                className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10 text-[var(--island-muted)]"
-              >
-                <VolumeIcon muted={volume === 0} />
-              </button>
-              <label htmlFor="nai-volume-input" className="sr-only">
-                Volume
-              </label>
-              <input
-                id="nai-volume-input"
-                type="range"
-                min={0}
-                max={100}
-                value={Math.round(volume * 100)}
-                onChange={(e) => onVolumeChange(Number(e.target.value) / 100)}
-                className="nai-seek flex-1"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={onToggleFavorite}
-              disabled={!currentTrack}
-              aria-label={isFavorite ? "Remove from favorites" : "Add to favorites"}
-              className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10 shrink-0"
-              style={{ color: isFavorite ? "#6F9FC8" : "var(--island-muted)" }}
-            >
-              <HeartIcon filled={isFavorite} size={15} />
-            </button>
-          </div>
-
-          {/* Optional Utilities Strip (Lyrics, Ambient, Offline Save, Sleep, Queue) */}
-          <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-1">
-            <button
-              type="button"
-              disabled={!currentTrack}
-              onClick={() => {
-                setShowLyrics((v) => !v);
-                setShowAmbientMenu(false);
-                setShowSleepMenu(false);
-                setShowQueue(false);
-              }}
-              aria-label="Toggle synced lyrics inside Dynamic Island"
-              aria-expanded={showLyrics}
-              className="h-8 px-2 rounded-full flex items-center gap-1 hover:bg-white/10 text-[11px] font-semibold"
-              style={{ color: showLyrics ? "#6F9FC8" : "var(--island-muted)" }}
-            >
-              <LyricsIcon size={14} />
-              <span>Lyrics</span>
-            </button>
-
-            {onChangeAmbientMode && (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowAmbientMenu((v) => !v);
-                  setShowLyrics(false);
-                  setShowSleepMenu(false);
-                  setShowQueue(false);
-                }}
-                aria-label="Ambient sound layer"
-                aria-expanded={showAmbientMenu}
-                className="h-8 px-2 rounded-full flex items-center gap-1 hover:bg-white/10 text-[11px] font-semibold"
-                style={{
-                  color: ambientMode !== "off" ? "#D8CBB2" : "var(--island-muted)",
-                }}
-              >
-                <WavesIcon size={14} />
-                <span>
-                  {ambientMode === "off"
-                    ? "Ambient"
-                    : ambientMode === "rain"
-                    ? "Rain"
-                    : "Waves"}
-                </span>
+                <NextIcon size={12} />
               </button>
             )}
+          </div>
+        </div>
+      ) : (
+        /* ==================== EXPANDED COMPACT CAROUSEL (< > + DOTS) ==================== */
+        <div>
+          <div className="flex items-center gap-1.5">
+            {/* Left Carousel Arrow */}
+            <button
+              type="button"
+              onClick={goPrevPage}
+              aria-label="Previous player page"
+              className="w-6 h-6 rounded-full bg-white/12 hover:bg-white/25 text-xs font-bold text-[#DCE6F2] flex items-center justify-center shrink-0 transition-colors"
+            >
+              &lsaquo;
+            </button>
 
-            {offlineSupported && onToggleTrackOffline && (
-              <button
-                type="button"
-                disabled={!currentTrack || isSavingOffline}
-                onClick={onToggleTrackOffline}
-                aria-label={
-                  isTrackOffline
-                    ? "Remove offline copy"
-                    : "Save track for offline playback"
-                }
-                aria-pressed={isTrackOffline}
-                className="h-8 px-2 rounded-full flex items-center gap-1 hover:bg-white/10 text-[11px] font-semibold"
-                style={{
-                  color: isTrackOffline ? "#6F9FC8" : "var(--island-muted)",
-                }}
+            {/* Center Content (or Desktop Split Lyrics) */}
+            <div
+              className={`flex-1 min-w-0 ${
+                isSplitDesktopLyrics ? "sm:flex sm:items-stretch sm:gap-3.5" : ""
+              }`}
+            >
+              <div
+                key={pageIdx}
+                className={`${slideAnimClass} ${
+                  isSplitDesktopLyrics ? "sm:w-[258px] shrink-0" : "w-full"
+                }`}
               >
-                {isTrackOffline ? <CheckIcon size={13} /> : <DownloadIcon size={14} />}
-                <span>
-                  {isSavingOffline ? "..." : isTrackOffline ? "Saved" : "Save"}
-                </span>
-              </button>
-            )}
+                {pageIdx === 0 && (
+                  /* PAGE 0: COMPACT PLAYER (+ MOBILE INLINE 3-LINE LYRICS) */
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <img
+                          src="/icons/betimusic-192.png"
+                          alt=""
+                          width={40}
+                          height={40}
+                          className="w-10 h-10 rounded-xl border border-white/15 object-cover shrink-0 bg-[#182B44]"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-bold truncate text-white leading-tight">
+                            {title}
+                          </p>
+                          <p className="text-[11px] truncate text-[var(--island-muted)] mt-0.5">
+                            {artist}
+                          </p>
+                        </div>
+                      </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setShowSleepMenu((v) => !v);
-                setShowLyrics(false);
-                setShowQueue(false);
-                setShowAmbientMenu(false);
-              }}
-              aria-label="Sleep timer"
-              aria-expanded={showSleepMenu}
-              className="h-8 px-2 rounded-full flex items-center gap-1 hover:bg-white/10 text-[11px] font-semibold"
-              style={{
-                color: sleepRemainingSec !== null ? "#D8CBB2" : "var(--island-muted)",
-              }}
-            >
-              <TimerIcon size={14} />
-              {sleepRemainingSec !== null && (
-                <span className="tabular-nums">
-                  {Math.ceil(sleepRemainingSec / 60)}m
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowQueue((v) => !v);
-                setShowLyrics(false);
-                setShowSleepMenu(false);
-                setShowAmbientMenu(false);
-              }}
-              aria-label="Up next queue"
-              aria-expanded={showQueue}
-              className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10"
-              style={{ color: showQueue ? "#6F9FC8" : "var(--island-muted)" }}
-            >
-              <QueueIcon size={14} />
-            </button>
-          </div>
-          </div>
-
-          {/* Horizontal Side Panel on Desktop (sm:), compact inline on mobile */}
-          {hasSidePanel && (
-            <div className="pt-2.5 sm:pt-0 border-t sm:border-t-0 sm:border-l border-white/10 sm:pl-3.5 sm:flex-1 sm:min-w-0 flex flex-col justify-center">
-              {/* Inline Synced Lyrics Inside Dynamic Island (Default Off) */}
-              {showLyrics && (
-                <IslandLyricsPanel
-                  track={currentTrack}
-                  currentTime={currentTime}
-                  duration={duration}
-                  onSeek={onSeek}
-                />
-              )}
-
-              {/* Optional Ambient Layer Panel (Default Off) */}
-              {showAmbientMenu && onChangeAmbientMode && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-[var(--island-text)] font-bold">
-                      Ambient Layer
-                    </span>
-                    <span className="text-[10px] text-[var(--island-muted)] font-semibold uppercase tracking-wider">
-                      {ambientMode}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(
-                      [
-                        { key: "off", label: "Off" },
-                        { key: "rain", label: "Rain" },
-                        { key: "waves", label: "Waves" },
-                      ] as const
-                    ).map((opt) => {
-                      const active = ambientMode === opt.key;
-                      return (
+                      <div className="flex items-center gap-1 shrink-0">
+                        {isPlaying && (
+                          <span
+                            className="inline-flex items-center gap-0.5 eq-playing mr-0.5"
+                            aria-hidden="true"
+                          >
+                            <span className="eq-bar" />
+                            <span className="eq-bar" />
+                            <span className="eq-bar" />
+                          </span>
+                        )}
+                        {pipSupported && onTogglePip && (
+                          <button
+                            type="button"
+                            onClick={onTogglePip}
+                            aria-label={
+                              pipActive
+                                ? "Close floating mini window"
+                                : "Open always-on-top mini window"
+                            }
+                            title="Always-on-top mini window"
+                            className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-white/10"
+                            style={{
+                              color: pipActive ? "#6F9FC8" : "var(--island-muted)",
+                            }}
+                          >
+                            <PopoutIcon size={13} />
+                          </button>
+                        )}
                         <button
-                          key={opt.key}
                           type="button"
-                          onClick={() => onChangeAmbientMode(opt.key)}
-                          className={`min-h-[34px] px-2.5 rounded-xl text-xs font-bold transition-colors ${
-                            active
-                              ? "bg-[#D8CBB2] text-[#0A131F]"
-                              : "bg-white/10 hover:bg-white/20 text-[var(--island-text)]"
-                          }`}
+                          onClick={() => {
+                            setMode("compact");
+                            setShowLyrSearch(false);
+                          }}
+                          aria-label="Collapse Dynamic Island"
+                          title="Collapse (Esc)"
+                          className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-white/10 text-[var(--island-muted)]"
                         >
-                          {opt.label}
+                          <ChevronUpIcon size={13} />
                         </button>
-                      );
-                    })}
-                  </div>
-                  {ambientMode !== "off" && onChangeAmbientVolume && (
-                    <div className="flex items-center gap-2 pt-1">
-                      <span className="text-[11px] text-[var(--island-muted)] font-semibold w-10">
-                        Level
+                      </div>
+                    </div>
+
+                    {/* Mobile Inline Compact 3-Line Lyrics (hidden on sm: where desktop split takes over) */}
+                    {lyricsOn && (
+                      <div className="sm:hidden px-2.5 py-1.5 rounded-xl bg-white/[0.05] border border-white/10">
+                        {renderCinemaLyricsContent()}
+                      </div>
+                    )}
+
+                    {/* Seekbar (00:30  ========  -02:30) */}
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] tabular-nums w-9 text-right text-[#D8E2EE]">
+                        {formatClock(currentTime)}
                       </span>
-                      <label htmlFor="nai-ambient-vol" className="sr-only">
-                        Ambient layer volume
+                      <label htmlFor="nai-seek-input" className="sr-only">
+                        Seek track position
                       </label>
                       <input
-                        id="nai-ambient-vol"
+                        id="nai-seek-input"
                         type="range"
-                        min={5}
-                        max={65}
-                        value={Math.round(ambientVolume * 100)}
-                        onChange={(e) =>
-                          onChangeAmbientVolume(Number(e.target.value) / 100)
+                        min={0}
+                        max={duration > 0 ? Math.floor(duration) : 100}
+                        value={
+                          duration > 0
+                            ? Math.min(Math.floor(currentTime), Math.floor(duration))
+                            : 0
                         }
+                        disabled={!currentTrack || duration <= 0}
+                        onChange={(e) => onSeek(Number(e.target.value))}
                         className="nai-seek flex-1"
                       />
+                      <span className="text-[11px] tabular-nums w-10 text-[#D8E2EE]">
+                        -{formatClock(remainingSec)}
+                      </span>
                     </div>
-                  )}
-                </div>
-              )}
 
-              {/* Sleep Timer Selector */}
-              {showSleepMenu && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-[var(--island-text)] font-bold">
-                      Sleep Timer
-                    </span>
-                    <span className="text-[11px] text-[var(--island-muted)] tabular-nums">
-                      {sleepRemainingSec !== null
-                        ? `${Math.ceil(sleepRemainingSec / 60)}m left`
-                        : "Off"}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {[null, 15, 30, 60].map((mins) => (
+                    {/* Bottom Controls: [Quote Lyrics]   [Prev] [Play/Pause] [Next]   [Heart] */}
+                    <div className="flex items-center justify-between pt-0.5">
                       <button
-                        key={String(mins)}
                         type="button"
-                        onClick={() => {
-                          onSetSleepTimer(mins);
-                          setShowSleepMenu(false);
+                        disabled={!currentTrack}
+                        onClick={() => setLyricsOn((v) => !v)}
+                        aria-label="Toggle synced lyrics"
+                        aria-pressed={lyricsOn}
+                        title="Synced Lyrics"
+                        className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10 transition-colors"
+                        style={{
+                          color: lyricsOn ? "#FFFFFF" : "var(--island-muted)",
                         }}
-                        className="min-h-[34px] px-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-[var(--island-text)]"
                       >
-                        {mins === null ? "Off" : `${mins}m`}
+                        <QuoteBubbleIcon filled={lyricsOn} />
                       </button>
-                    ))}
-                  </div>
-                </div>
-              )}
 
-              {/* Up Next Queue List */}
-              {showQueue && (
-                <div className="space-y-1.5">
-                  <p className="text-[11px] font-semibold text-[var(--island-muted)]">
-                    Up Next ({queue.length})
-                  </p>
-                  <div className="max-h-[172px] overflow-y-auto shelf-scroll space-y-1 pr-1">
-                    {queue.length === 0 ? (
-                      <p className="text-xs text-[var(--island-muted)] py-2">
-                        Queue is empty.
-                      </p>
-                    ) : (
-                      queue.slice(0, 14).map((item) => {
-                        const active = currentTrack?.id === item.id;
-                        return (
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={onPrev}
+                          disabled={!currentTrack}
+                          aria-label="Previous track"
+                          className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10 text-white"
+                        >
+                          <PrevIcon size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={onTogglePlay}
+                          disabled={!currentTrack}
+                          aria-label={isPlaying ? "Pause" : "Play"}
+                          style={{
+                            backgroundColor: "var(--island-accent)",
+                            color: "var(--island-accent-ink)",
+                          }}
+                          className="w-9 h-9 rounded-full flex items-center justify-center hover:opacity-90 transition-opacity shadow-sm"
+                        >
+                          {isPlaying ? <PauseIcon size={15} /> : <PlayIcon size={15} />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={onNext}
+                          disabled={!currentTrack}
+                          aria-label="Next track"
+                          className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10 text-white"
+                        >
+                          <NextIcon size={15} />
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={onToggleFavorite}
+                        disabled={!currentTrack}
+                        aria-label={
+                          isFavorite ? "Remove from favorites" : "Add to favorites"
+                        }
+                        className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10"
+                        style={{
+                          color: isFavorite ? "#6F9FC8" : "var(--island-muted)",
+                        }}
+                      >
+                        <HeartIcon filled={isFavorite} size={15} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {pageIdx === 1 && (
+                  /* PAGE 1: SOUND, MODES & AMBIENT LAYER */
+                  <div className="space-y-2.5 py-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white">
+                        Sound &amp; Ambient
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={onToggleShuffle}
+                          aria-pressed={isShuffle}
+                          className={`h-6 px-2 rounded-md text-[10.5px] font-bold transition-colors ${
+                            isShuffle
+                              ? "bg-[#6F9FC8] text-[#09111C]"
+                              : "bg-white/12 text-white hover:bg-white/20"
+                          }`}
+                        >
+                          Shuffle
+                        </button>
+                        <button
+                          type="button"
+                          onClick={onToggleRepeat}
+                          aria-pressed={isRepeat}
+                          className={`h-6 px-2 rounded-md text-[10.5px] font-bold transition-colors ${
+                            isRepeat
+                              ? "bg-[#6F9FC8] text-[#09111C]"
+                              : "bg-white/12 text-white hover:bg-white/20"
+                          }`}
+                        >
+                          Repeat
+                        </button>
+                        {offlineSupported && onToggleTrackOffline && (
                           <button
-                            key={item.id}
                             type="button"
-                            onClick={() => onSelectFromQueue(item)}
-                            className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 transition-colors ${
-                              active
-                                ? "bg-white/15 text-[var(--island-text)] font-bold"
-                                : "hover:bg-white/10 text-[var(--island-muted)]"
+                            disabled={!currentTrack || isSavingOffline}
+                            onClick={onToggleTrackOffline}
+                            aria-pressed={isTrackOffline}
+                            className={`h-6 px-2 rounded-md text-[10.5px] font-bold transition-colors ${
+                              isTrackOffline
+                                ? "bg-[#6F9FC8] text-[#09111C]"
+                                : "bg-white/12 text-white hover:bg-white/20"
                             }`}
                           >
-                            <span className="truncate">{item.title}</span>
-                            {active && <span className="text-[10px] text-[#6F9FC8]">Now</span>}
+                            {isSavingOffline
+                              ? "..."
+                              : isTrackOffline
+                              ? "Saved"
+                              : "Save"}
                           </button>
-                        );
-                      })
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Volume Row */}
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleToggleMute}
+                        aria-label={volume === 0 ? "Unmute" : "Mute"}
+                        className="h-6 px-2 rounded-md bg-white/12 hover:bg-white/20 text-[10.5px] font-bold text-white shrink-0"
+                      >
+                        {volume === 0 ? "Muted" : "Vol"}
+                      </button>
+                      <label htmlFor="nai-volume-input" className="sr-only">
+                        Volume
+                      </label>
+                      <input
+                        id="nai-volume-input"
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(volume * 100)}
+                        onChange={(e) => onVolumeChange(Number(e.target.value) / 100)}
+                        className="nai-seek flex-1"
+                      />
+                      <span className="text-[10.5px] tabular-nums text-[var(--island-muted)] w-8 text-right">
+                        {Math.round(volume * 100)}%
+                      </span>
+                    </div>
+
+                    {/* Ambient Selector */}
+                    {onChangeAmbientMode && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] font-semibold text-[var(--island-muted)] w-12 shrink-0">
+                            Ambient
+                          </span>
+                          <div className="flex-1 grid grid-cols-3 gap-1">
+                            {(
+                              [
+                                { key: "off", label: "Off" },
+                                { key: "rain", label: "Rain" },
+                                { key: "waves", label: "Waves" },
+                              ] as const
+                            ).map((opt) => {
+                              const active = ambientMode === opt.key;
+                              return (
+                                <button
+                                  key={opt.key}
+                                  type="button"
+                                  onClick={() => onChangeAmbientMode(opt.key)}
+                                  className={`h-7 rounded-lg text-[11px] font-bold transition-colors ${
+                                    active
+                                      ? "bg-[#D8CBB2] text-[#09111C]"
+                                      : "bg-white/12 hover:bg-white/22 text-white"
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        {ambientMode !== "off" && onChangeAmbientVolume && (
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10.5px] font-semibold text-[var(--island-muted)] w-12 shrink-0">
+                              Level
+                            </span>
+                            <label htmlFor="nai-ambient-vol" className="sr-only">
+                              Ambient layer volume
+                            </label>
+                            <input
+                              id="nai-ambient-vol"
+                              type="range"
+                              min={5}
+                              max={65}
+                              value={Math.round(ambientVolume * 100)}
+                              onChange={(e) =>
+                                onChangeAmbientVolume(Number(e.target.value) / 100)
+                              }
+                              className="nai-seek flex-1"
+                            />
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
+                )}
+
+                {pageIdx === 2 && (
+                  /* PAGE 2: COMPACT UP NEXT QUEUE */
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-white">Up Next</span>
+                      <span className="text-[10.5px] font-semibold text-[var(--island-muted)] tabular-nums">
+                        {queue.length} tracks
+                      </span>
+                    </div>
+                    <div className="max-h-[104px] overflow-y-auto shelf-scroll space-y-1 pr-1">
+                      {queue.length === 0 ? (
+                        <p className="text-xs text-[var(--island-muted)] py-3 text-center">
+                          Queue is empty.
+                        </p>
+                      ) : (
+                        queue.slice(0, 14).map((item, idx) => {
+                          const active = currentTrack?.id === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => onSelectFromQueue(item)}
+                              className={`w-full text-left px-2 py-1 rounded-lg text-xs flex items-center justify-between gap-2 transition-colors ${
+                                active
+                                  ? "bg-[#6F9FC8]/25 text-white font-bold"
+                                  : "hover:bg-white/12 text-[var(--island-muted)] hover:text-white"
+                              }`}
+                            >
+                              <span className="truncate">
+                                <span className="inline-block w-5 text-[10px] opacity-75 tabular-nums">
+                                  {active ? "●" : String(idx + 1).padStart(2, "0")}
+                                </span>
+                                {item.title}
+                              </span>
+                              {active && (
+                                <span className="text-[10px] text-[#6F9FC8] shrink-0">
+                                  Now
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {pageIdx === 3 && (
+                  /* PAGE 3: SLEEP TIMER & COLLAPSE */
+                  <div className="space-y-2.5 py-0.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-white">Sleep Timer</span>
+                      <span className="text-[11px] font-semibold text-[#D8CBB2] tabular-nums">
+                        {sleepRemainingSec !== null
+                          ? `${Math.ceil(sleepRemainingSec / 60)}m left`
+                          : "Off"}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[null, 15, 30, 60].map((mins) => {
+                        const active =
+                          (mins === null && sleepRemainingSec === null) ||
+                          (mins !== null &&
+                            sleepRemainingSec !== null &&
+                            Math.ceil(sleepRemainingSec / 60) === mins);
+                        return (
+                          <button
+                            key={String(mins)}
+                            type="button"
+                            onClick={() => onSetSleepTimer(mins)}
+                            className={`h-8 rounded-lg text-xs font-bold transition-colors ${
+                              active
+                                ? "bg-[#D8CBB2] text-[#09111C]"
+                                : "bg-white/12 hover:bg-white/22 text-white"
+                            }`}
+                          >
+                            {mins === null ? "Off" : `${mins}m`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMode("compact")}
+                      className="w-full h-8 rounded-lg bg-white/12 hover:bg-white/20 text-xs font-semibold text-white transition-colors"
+                    >
+                      Collapse Pill
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Desktop Split Right Column: Cinema 3-Line Synced Lyrics */}
+              {isSplitDesktopLyrics && (
+                <div className="hidden sm:flex sm:flex-1 sm:min-w-0 sm:border-l sm:border-white/12 sm:pl-3.5 flex-col justify-center">
+                  {renderCinemaLyricsContent()}
                 </div>
               )}
             </div>
-          )}
+
+            {/* Right Carousel Arrow */}
+            <button
+              type="button"
+              onClick={goNextPage}
+              aria-label="Next player page"
+              className="w-6 h-6 rounded-full bg-white/12 hover:bg-white/25 text-xs font-bold text-[#DCE6F2] flex items-center justify-center shrink-0 transition-colors"
+            >
+              &rsaquo;
+            </button>
+          </div>
+
+          {/* Bottom Page Dot Indicators (— • • •) */}
+          <div
+            className="flex items-center justify-center gap-1.5 mt-2"
+            role="tablist"
+            aria-label="Dynamic Island pages"
+          >
+            {["Player", "Sound", "Queue", "Sleep"].map((label, idx) => {
+              const active = idx === pageIdx;
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-label={label}
+                  onClick={() => goToPage(idx)}
+                  className={`h-1 rounded-full transition-all duration-200 ${
+                    active ? "w-4 bg-white" : "w-1.5 bg-white/35 hover:bg-white/60"
+                  }`}
+                />
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

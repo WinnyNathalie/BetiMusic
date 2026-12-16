@@ -11,3 +11,4 @@ desktop/node_modules/
 desktop/dist/
 desktop/bin/
 desktop/obj/
+desktop/.vs/

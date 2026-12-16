@@ -8,6 +8,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>BetiMusic</AssemblyName>
     <RootNamespace>BetiMusicDesktop</RootNamespace>
+    <ApplicationIcon>assets\icon.ico</ApplicationIcon>
     <TieredCompilation>true</TieredCompilation>
   </PropertyGroup>
 

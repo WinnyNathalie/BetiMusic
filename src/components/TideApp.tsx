@@ -1310,10 +1310,10 @@ export function TideApp() {
         }}
       />
 
-      <div className="relative z-10 min-h-dvh lg:h-dvh lg:overflow-hidden flex flex-col lg:flex-row max-w-[1320px] mx-auto">
+      <div className="relative z-10 min-h-dvh lg:h-dvh lg:overflow-hidden flex flex-col lg:flex-row w-full">
         {/* ==================== DESKTOP SLIM LEFT RAIL & CLEAN MOBILE HEADER ==================== */}
         <aside
-          className="lg:w-60 shrink-0 lg:h-dvh lg:overflow-hidden lg:border-r border-[var(--hairline)] lg:bg-[var(--sidebar-bg)] px-4 sm:px-6 lg:px-5 pt-4 pb-1 lg:py-5 flex flex-col justify-between gap-4"
+          className="lg:w-64 shrink-0 lg:h-dvh lg:overflow-hidden lg:border-r border-[var(--hairline)] lg:bg-[var(--sidebar-bg)] px-4 sm:px-6 lg:px-5 pt-4 pb-1 lg:py-5 flex flex-col justify-between gap-4"
         >
           <div className="flex flex-col min-h-0 flex-1">
             <div className="flex items-center justify-between gap-2 lg:pb-5 lg:border-b border-[var(--hairline)]">
@@ -1461,7 +1461,11 @@ export function TideApp() {
         </aside>
 
         {/* ==================== OPEN MAIN CANVAS ==================== */}
-        <main className="flex-1 min-w-0 lg:h-dvh lg:overflow-hidden px-4 sm:px-8 py-4 pt-4 lg:pt-20 pb-36 lg:pb-5 flex flex-col gap-6">
+        <main
+          className={`flex-1 min-w-0 lg:h-dvh lg:overflow-hidden px-4 sm:px-8 lg:px-10 py-4 pt-4 pb-36 lg:pb-5 flex flex-col gap-6 ${
+            isDesktopShell ? "lg:pt-7" : "lg:pt-16"
+          }`}
+        >
           {/* Minimal Modern Header */}
           <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-baseline gap-3 min-w-0">

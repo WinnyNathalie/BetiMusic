@@ -1,11 +1,19 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
 namespace BetiMusicDesktop;
@@ -14,59 +22,171 @@ public partial class IslandWindow : Window
 {
     private enum ViewMode { Compact, Expanded, Docked }
 
+    private const int TotalPages = 4;
+
     private readonly Action<string, object?> _sendCommand;
     private readonly Func<string, Task<LyricsResponse>> _fetchLyricsAsync;
+    private readonly DispatcherTimer _clockTimer;
 
     private ViewMode _mode = ViewMode.Compact;
-    private string? _activePanel; // null | "lyrics" | "ambient" | "sleep" | "queue"
-    private string _dockedSide = "right";
+    private int _pageIdx; // 0=Player, 1=Sound/Ambient, 2=Queue, 3=Sleep/Tools
+    private bool _lyricsMode; // Default OFF (optional!)
+    private bool _compactHovered;
+    private bool _lyricsHovered;
+    private string _dockedSide = "right"; // "left" | "right" | "top"
+    private IslandSettings _settings = new();
+    private bool _stuckTop;
     private bool _hasReceivedState;
+
+    public bool IsMinimalNotch => _settings.MinimalNotch;
+    public bool IsStickNotch => _settings.EdgeMode == "stick";
+
+    public void ToggleMinimalNotch()
+    {
+        _settings.MinimalNotch = !_settings.MinimalNotch;
+        IslandSettingsStore.Save(_settings);
+        ApplyLayout(_mode);
+        UpdateCompactBarVisual();
+        _sendCommand("syncTrayMenus", null);
+    }
+
+    public void ToggleStickNotch()
+    {
+        if (_settings.EdgeMode == "stick")
+        {
+            _settings.EdgeMode = "autohide";
+            _settings.StuckTop = false;
+            _stuckTop = false;
+        }
+        else
+        {
+            _settings.EdgeMode = "stick";
+            _settings.StuckTop = true;
+            _stuckTop = true;
+        }
+        IslandSettingsStore.Save(_settings);
+        ApplyLayout(_mode);
+        RenderState();
+        _sendCommand("syncTrayMenus", null);
+    }
     private DesktopState _state = new();
     private double _lastNonZeroVol = 0.85;
     private bool _suppressSliderEvents;
     private bool _isSeeking;
 
-    // Drag tracking
+    // Drag tracking (hardware screen pixels — zero WPF PointToScreen feedback loop)
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_NOACTIVATE = 0x0010;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
     private bool _isPointerDown;
     private bool _didDrag;
-    private System.Windows.Point _dragStartScreen;
-    private double _dragStartLeft;
-    private double _dragStartTop;
+    private IntPtr _dragHwnd;
+    private System.Drawing.Point _dragStartCursorPx;
+    private int _dragStartLeftPx;
+    private int _dragStartTopPx;
+    private int _dragWidthPx;
+    private int _dragHeightPx;
+    private int _lastAppliedX = int.MinValue;
+    private int _lastAppliedY = int.MinValue;
     private string? _pendingDockSide;
 
     // Lyrics state
     private readonly Dictionary<string, LyricsResponse> _lyricsCache = new();
-    private string _lastLyricsKey = "";
+    private readonly Dictionary<string, LyricsPref> _prefsCache = new();
+    private string _fetchedTrackId = "";
+    private bool _fetchedHadDuration;
+    private string _fetchedQuery = "";
+    private int _lyricsFetchSeq;
     private LyricsResponse? _lyricsResult;
     private bool _lyricsLoading;
     private int _lyricsCandidateIdx;
     private double _lyricsOffsetSec;
     private List<LyricsLine> _lyricsLines = new();
-    private readonly List<System.Windows.Controls.Button> _lyricsLineButtons = new();
-    private int _lastActiveLineIdx = -1;
+    private int _currentLineIdx = -1;
+    private bool _waveformAnimating;
+    private string _lastCompactLyricRendered = "";
 
-    private static readonly SolidColorBrush BrushText = new(System.Windows.Media.Color.FromRgb(0xF4, 0xF1, 0xEC));
-    private static readonly SolidColorBrush BrushMuted = new(System.Windows.Media.Color.FromRgb(0xA9, 0xBC, 0xCF));
+    private static readonly SolidColorBrush BrushWhite = new(System.Windows.Media.Color.FromRgb(0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush BrushMuted = new(System.Windows.Media.Color.FromRgb(0x9A, 0xA8, 0xB8));
     private static readonly SolidColorBrush BrushSand = new(System.Windows.Media.Color.FromRgb(0xD8, 0xCB, 0xB2));
-    private static readonly SolidColorBrush BrushSandInk = new(System.Windows.Media.Color.FromRgb(0x0A, 0x13, 0x1F));
+    private static readonly SolidColorBrush BrushSandInk = new(System.Windows.Media.Color.FromRgb(0x09, 0x11, 0x1C));
     private static readonly SolidColorBrush BrushCoastal = new(System.Windows.Media.Color.FromRgb(0x6F, 0x9F, 0xC8));
-    private static readonly SolidColorBrush BrushActiveBg = new(System.Windows.Media.Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush BrushPillIdle = new(System.Windows.Media.Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush BrushBorderNormal = new(System.Windows.Media.Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush BrushPillIdle = new(System.Windows.Media.Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush BrushDotIdle = new(System.Windows.Media.Color.FromArgb(0x50, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush BrushActiveRow = new(System.Windows.Media.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush BrushBorderNormal = new(System.Windows.Media.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
 
     public IslandWindow(Action<string, object?> sendCommand, Func<string, Task<LyricsResponse>> fetchLyricsAsync)
     {
         _sendCommand = sendCommand;
         _fetchLyricsAsync = fetchLyricsAsync;
+        _settings = IslandSettingsStore.Load();
+        _stuckTop = _settings.EdgeMode == "stick" && _settings.StuckTop;
         _suppressSliderEvents = true;
         InitializeComponent();
         _suppressSliderEvents = false;
 
+        LoadArtwork();
+
+        _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        _clockTimer.Tick += (_, _) => UpdateClock();
+        _clockTimer.Start();
+
         Loaded += (_, _) =>
         {
+            UpdateClock();
             PositionTopCenter();
+            ApplyLayout(ViewMode.Compact);
             RenderState();
         };
+
+        Closed += (_, _) => _clockTimer.Stop();
+    }
+
+    private void LoadArtwork()
+    {
+        string iconPath = Path.Combine(AppContext.BaseDirectory, "assets", "icon.png");
+        if (!File.Exists(iconPath)) return;
+        try
+        {
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.UriSource = new Uri(iconPath, UriKind.Absolute);
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.EndInit();
+            BetiArtworkImg.Source = bmp;
+        }
+        catch { }
+    }
+
+    private void UpdateClock()
+    {
+        ClockText.Text = DateTime.Now.ToString("ddd dd MMM yyyy  HH:mm", CultureInfo.InvariantCulture);
+    }
+
+    private static string FormatClockMinSec(double sec)
+    {
+        if (double.IsNaN(sec) || double.IsInfinity(sec) || sec < 0) return "00:00";
+        int total = (int)Math.Floor(sec);
+        int m = total / 60;
+        int s = total % 60;
+        return $"{m:D2}:{s:D2}";
     }
 
     private (Rect workAreaDip, double dpiX, double dpiY) GetCurrentWorkArea()
@@ -91,58 +211,121 @@ public partial class IslandWindow : Window
     private void PositionTopCenter()
     {
         var (wa, _, _) = GetCurrentWorkArea();
-        Width = 386;
-        Height = 68;
+        Width = 408;
+        Height = _stuckTop ? 54 : 62;
         Left = Math.Round(wa.Left + (wa.Width - Width) / 2);
-        Top = Math.Round(wa.Top + 12);
+        Top = _stuckTop ? Math.Round(wa.Top) : Math.Round(wa.Top + 10);
     }
 
-    private void ApplyLayout(ViewMode nextMode, string? nextPanel)
+    private void ApplyLayout(ViewMode nextMode)
     {
         var prevMode = _mode;
         double prevWidth = Width;
         _mode = nextMode;
-        _activePanel = nextMode == ViewMode.Expanded ? nextPanel : null;
 
         bool isDocked = _mode == ViewMode.Docked;
         bool isCompact = _mode == ViewMode.Compact;
         bool isExpanded = _mode == ViewMode.Expanded;
-        bool isWide = isExpanded && !string.IsNullOrEmpty(_activePanel);
+        bool isSplitLyrics = isExpanded && _lyricsMode && _pageIdx == 0;
+        bool isDockedTop = isDocked && _dockedSide == "top";
+        bool isTopNotch = !isDocked && _settings.EdgeMode == "stick" && _stuckTop;
 
-        OuterGrid.Margin = isDocked ? new Thickness(0) : new Thickness(8);
+        OuterGrid.Margin = isDocked
+            ? new Thickness(0)
+            : isTopNotch
+            ? new Thickness(8, 0, 8, 8)
+            : new Thickness(8);
+
+        if (isDockedTop)
+        {
+            DockPill.Width = 64;
+            DockPill.Height = 6;
+            DockPillBrush.StartPoint = new System.Windows.Point(0, 0.5);
+            DockPillBrush.EndPoint = new System.Windows.Point(1, 0.5);
+        }
+        else
+        {
+            DockPill.Width = 6;
+            DockPill.Height = 56;
+            DockPillBrush.StartPoint = new System.Windows.Point(0.5, 0);
+            DockPillBrush.EndPoint = new System.Windows.Point(0.5, 1);
+        }
+
         DockedView.Visibility = isDocked ? Visibility.Visible : Visibility.Collapsed;
         IslandShell.Visibility = isDocked ? Visibility.Collapsed : Visibility.Visible;
         CompactView.Visibility = isCompact ? Visibility.Visible : Visibility.Collapsed;
         ExpandedView.Visibility = isExpanded ? Visibility.Visible : Visibility.Collapsed;
 
-        IslandShell.CornerRadius = isCompact ? new CornerRadius(26) : new CornerRadius(22);
-        IslandShell.Padding = isCompact ? new Thickness(10, 6, 10, 6) : new Thickness(15, 13, 15, 13);
+        bool isMinimalCompact = isCompact && _settings.MinimalNotch;
 
-        LeftColDef.Width = isWide ? new GridLength(338) : new GridLength(1, GridUnitType.Star);
-        RightColDef.Width = isWide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        SidePanelBorder.Visibility = isWide ? Visibility.Visible : Visibility.Collapsed;
+        IslandShell.CornerRadius = isTopNotch
+            ? new CornerRadius(0, 0, isMinimalCompact ? 16 : 22, isMinimalCompact ? 16 : 22)
+            : isMinimalCompact
+            ? new CornerRadius(18)
+            : isCompact
+            ? new CornerRadius(22)
+            : new CornerRadius(24);
+        IslandShell.BorderThickness = isTopNotch
+            ? new Thickness(1, 0, 1, 1)
+            : new Thickness(1);
+        IslandShell.Padding = isMinimalCompact
+            ? new Thickness(10, 4, 10, 4)
+            : isCompact
+            ? new Thickness(12, 6, 12, 6)
+            : new Thickness(12, 10, 12, 10);
 
-        PanelLyrics.Visibility = _activePanel == "lyrics" ? Visibility.Visible : Visibility.Collapsed;
-        PanelAmbient.Visibility = _activePanel == "ambient" ? Visibility.Visible : Visibility.Collapsed;
-        PanelSleep.Visibility = _activePanel == "sleep" ? Visibility.Visible : Visibility.Collapsed;
-        PanelQueue.Visibility = _activePanel == "queue" ? Visibility.Visible : Visibility.Collapsed;
+        CompactCenterText.FontSize = isMinimalCompact ? 11.5 : 12.5;
 
-        double targetW = isDocked ? 22 : isCompact ? 386 : isWide ? 696 : 410;
-        double targetH = isDocked ? 88 : isCompact ? 68 : isWide ? 256 : 244;
+        // In Split Lyrics mode (Image 2), hide outer carousel arrows & dots so both halves get clean room
+        LeftArrowCol.Width = isSplitLyrics ? new GridLength(0) : new GridLength(28);
+        RightArrowCol.Width = isSplitLyrics ? new GridLength(0) : new GridLength(28);
+        PrevPageBtn.Visibility = isSplitLyrics ? Visibility.Collapsed : Visibility.Visible;
+        NextPageBtn.Visibility = isSplitLyrics ? Visibility.Collapsed : Visibility.Visible;
+        PageDotsPanel.Visibility = isSplitLyrics ? Visibility.Collapsed : Visibility.Visible;
+
+        MainContentCol.Width = isSplitLyrics ? new GridLength(274) : new GridLength(1, GridUnitType.Star);
+        SplitLyricsCol.Width = isSplitLyrics ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        SplitLyricsPane.Visibility = isSplitLyrics ? Visibility.Visible : Visibility.Collapsed;
+        ClockText.Visibility = isSplitLyrics ? Visibility.Collapsed : Visibility.Visible;
+
+        PagePlayer.Visibility = _pageIdx == 0 ? Visibility.Visible : Visibility.Collapsed;
+        PageSound.Visibility = _pageIdx == 1 ? Visibility.Visible : Visibility.Collapsed;
+        PageQueue.Visibility = _pageIdx == 2 ? Visibility.Visible : Visibility.Collapsed;
+        PageTools.Visibility = _pageIdx == 3 ? Visibility.Visible : Visibility.Collapsed;
+
+        UpdateDots();
+
+        double targetW = isDockedTop ? 96 : isDocked ? 22 : isMinimalCompact ? 248 : isCompact ? 408 : isSplitLyrics ? 604 : 464;
+        double targetH = isDockedTop ? 20 : isDocked ? 86 : isMinimalCompact ? (isTopNotch ? 36 : 44) : isCompact ? (isTopNotch ? 54 : 62) : (isTopNotch ? 160 : 168);
 
         var (wa, _, _) = GetCurrentWorkArea();
         double nextLeft = Left;
         double nextTop = Top;
 
-        if (isDocked)
+        if (isDockedTop)
+        {
+            double centerX = Left + prevWidth / 2.0;
+            nextLeft = Math.Clamp(centerX - targetW / 2.0, wa.Left + 24, wa.Right - targetW - 24);
+            nextTop = wa.Top;
+        }
+        else if (isDocked)
         {
             nextLeft = _dockedSide == "left" ? wa.Left : wa.Right - targetW;
             nextTop = Math.Clamp(Top, wa.Top + 24, wa.Bottom - targetH - 24);
         }
         else if (prevMode == ViewMode.Docked)
         {
-            nextLeft = _dockedSide == "left" ? wa.Left + 14 : wa.Right - targetW - 14;
-            nextTop = Math.Clamp(Top, wa.Top + 10, wa.Bottom - targetH - 10);
+            if (_dockedSide == "top")
+            {
+                double centerX = Left + prevWidth / 2.0;
+                nextLeft = Math.Clamp(centerX - targetW / 2.0, wa.Left + 10, wa.Right - targetW - 10);
+                nextTop = wa.Top + 8;
+            }
+            else
+            {
+                nextLeft = _dockedSide == "left" ? wa.Left + 14 : wa.Right - targetW - 14;
+                nextTop = Math.Clamp(Top, wa.Top + 10, wa.Bottom - targetH - 10);
+            }
         }
         else
         {
@@ -151,7 +334,9 @@ public partial class IslandWindow : Window
                 nextLeft = Left + (prevWidth - targetW) / 2.0;
             }
             nextLeft = Math.Clamp(nextLeft, wa.Left, Math.Max(wa.Left, wa.Right - targetW));
-            nextTop = Math.Clamp(nextTop, wa.Top, Math.Max(wa.Top, wa.Bottom - targetH));
+            nextTop = isTopNotch
+                ? wa.Top
+                : Math.Clamp(nextTop, wa.Top, Math.Max(wa.Top, wa.Bottom - targetH));
         }
 
         Width = targetW;
@@ -159,38 +344,158 @@ public partial class IslandWindow : Window
         Left = Math.Round(nextLeft);
         Top = Math.Round(nextTop);
 
-        UpdateTabStyles();
+        UpdateCompactBarVisual();
 
-        if (_activePanel == "queue") RenderQueue();
-        if (_activePanel == "lyrics") _ = EnsureLyricsLoadedAsync();
+        if (prevMode != _mode || Math.Abs(prevWidth - targetW) > 1)
+        {
+            AnimateShellMorph();
+        }
+
+        if (_pageIdx == 2 && isExpanded) RenderQueue();
+        if (_lyricsMode) _ = EnsureLyricsLoadedAsync();
     }
 
-    private void ToggleSidePanel(string panel)
+    private void AnimateShellMorph()
     {
-        if (_mode != ViewMode.Expanded)
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = TimeSpan.FromMilliseconds(210);
+        ShellScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.95, 1.0, dur) { EasingFunction = ease });
+        ShellScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1.0, dur) { EasingFunction = ease });
+        IslandShell.BeginAnimation(OpacityProperty, new DoubleAnimation(0.68, 1.0, dur) { EasingFunction = ease });
+    }
+
+    private void AnimatePageSlide(int direction)
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = TimeSpan.FromMilliseconds(190);
+        PageSlideTransform.BeginAnimation(
+            TranslateTransform.XProperty,
+            new DoubleAnimation(direction * 22.0, 0.0, dur) { EasingFunction = ease }
+        );
+        PageSlideContainer.BeginAnimation(
+            OpacityProperty,
+            new DoubleAnimation(0.25, 1.0, dur) { EasingFunction = ease }
+        );
+    }
+
+    private void AnimateLyricGlide()
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = TimeSpan.FromMilliseconds(160);
+        LyricsGlideTransform.BeginAnimation(
+            TranslateTransform.YProperty,
+            new DoubleAnimation(4.0, 0.0, dur) { EasingFunction = ease }
+        );
+        CinemaLyricsView.BeginAnimation(
+            OpacityProperty,
+            new DoubleAnimation(0.65, 1.0, dur) { EasingFunction = ease }
+        );
+    }
+
+    private void UpdatePlayingAnimations(bool playing)
+    {
+        if (playing == _waveformAnimating) return;
+        _waveformAnimating = playing;
+
+        if (playing)
         {
-            ApplyLayout(ViewMode.Expanded, panel);
-        }
-        else if (_activePanel == panel)
-        {
-            ApplyLayout(ViewMode.Expanded, null);
+            StartBarBounce(WaveBar1, 0.28, 0.95, 460, 0);
+            StartBarBounce(WaveBar2, 0.35, 1.00, 580, 120);
+            StartBarBounce(WaveBar3, 0.25, 0.90, 510, 240);
+            StartBarBounce(WaveBar4, 0.30, 0.85, 640, 80);
+
+            DockPill.BeginAnimation(
+                OpacityProperty,
+                new DoubleAnimation(0.62, 1.0, TimeSpan.FromMilliseconds(1700))
+                {
+                    AutoReverse = true,
+                    RepeatBehavior = RepeatBehavior.Forever,
+                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+                }
+            );
         }
         else
         {
-            ApplyLayout(ViewMode.Expanded, panel);
+            WaveBar1.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            WaveBar2.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            WaveBar3.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            WaveBar4.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            DockPill.BeginAnimation(OpacityProperty, null);
+            DockPill.Opacity = 1.0;
         }
     }
 
-    private void UpdateTabStyles()
+    private static void StartBarBounce(ScaleTransform target, double from, double to, int ms, int delayMs)
     {
-        TabLyricsBtn.Foreground = _activePanel == "lyrics" ? BrushCoastal : BrushMuted;
-        TabQueueBtn.Foreground = _activePanel == "queue" ? BrushCoastal : BrushMuted;
+        target.BeginAnimation(
+            ScaleTransform.ScaleYProperty,
+            new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(ms))
+            {
+                BeginTime = TimeSpan.FromMilliseconds(delayMs),
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            }
+        );
+    }
 
-        bool ambOn = !string.Equals(_state.AmbientMode, "off", StringComparison.OrdinalIgnoreCase);
-        TabAmbientBtn.Foreground = (ambOn || _activePanel == "ambient") ? BrushSand : BrushMuted;
+    private System.Windows.Media.Brush GetNormalShellBorder()
+    {
+        return (TryFindResource("IslandBorderSheen") as System.Windows.Media.Brush) ?? BrushBorderNormal;
+    }
 
-        bool sleepOn = _state.SleepRemainingSec.HasValue && _state.SleepRemainingSec.Value > 0;
-        TabSleepBtn.Foreground = (sleepOn || _activePanel == "sleep") ? BrushSand : BrushMuted;
+    private void UpdateDots()
+    {
+        var dots = new[] { Dot0, Dot1, Dot2, Dot3 };
+        for (int i = 0; i < dots.Length; i++)
+        {
+            bool active = i == _pageIdx;
+            dots[i].Width = active ? 16 : 4;
+            dots[i].Background = active ? BrushWhite : BrushDotIdle;
+        }
+    }
+
+    private void UpdateCompactBarVisual()
+    {
+        var track = _state.CurrentTrack;
+        bool isLocked = _hasReceivedState && !_state.Unlocked;
+        string? liveLyric = (_lyricsMode && _currentLineIdx >= 0 && _currentLineIdx < _lyricsLines.Count)
+            ? _lyricsLines[_currentLineIdx].Text
+            : null;
+
+        bool showLiveLyricMode = _lyricsMode && !string.IsNullOrWhiteSpace(liveLyric) && !isLocked;
+
+        if (isLocked)
+        {
+            CompactCenterText.Text = "BetiMusic Locked (Enter PIN)";
+        }
+        else if (showLiveLyricMode)
+        {
+            if (_lastCompactLyricRendered != liveLyric)
+            {
+                _lastCompactLyricRendered = liveLyric!;
+                CompactCenterText.Text = liveLyric!;
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                var dur = TimeSpan.FromMilliseconds(180);
+                CompactTextSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(6.0, 0.0, dur) { EasingFunction = ease });
+                CompactCenterText.BeginAnimation(OpacityProperty, new DoubleAnimation(0.4, 1.0, dur) { EasingFunction = ease });
+            }
+        }
+        else
+        {
+            _lastCompactLyricRendered = "";
+            CompactCenterText.Text = track != null ? track.Title : "No track selected";
+        }
+
+        // In Minimal Notch or Live-Lyric compact mode, center text cleanly and reveal controls on hover
+        bool hideControlsUntilHover = (showLiveLyricMode || _settings.MinimalNotch) && !_compactHovered;
+        CompactCenterText.HorizontalAlignment = hideControlsUntilHover
+            ? System.Windows.HorizontalAlignment.Center
+            : System.Windows.HorizontalAlignment.Left;
+        CompactControls.Visibility = hideControlsUntilHover
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        CompactNoteIcon.Fill = _state.IsPlaying ? BrushCoastal : BrushMuted;
     }
 
     public void UpdateState(DesktopState next)
@@ -206,12 +511,6 @@ public partial class IslandWindow : Window
         bool hasTrack = track != null;
         bool isLocked = _hasReceivedState && !_state.Unlocked;
 
-        CompactTitleText.Text = isLocked
-            ? "BetiMusic Locked (Enter PIN)"
-            : hasTrack
-            ? track!.Title
-            : "No track selected";
-        CompactPlayingDot.Visibility = _state.IsPlaying ? Visibility.Visible : Visibility.Collapsed;
         CompactPlayIcon.Visibility = _state.IsPlaying ? Visibility.Collapsed : Visibility.Visible;
         CompactPauseIcon.Visibility = _state.IsPlaying ? Visibility.Visible : Visibility.Collapsed;
         CompactPrevBtn.IsEnabled = hasTrack;
@@ -224,10 +523,13 @@ public partial class IslandWindow : Window
             ? track!.Title
             : "No track selected";
         ExpArtistText.Text = isLocked
-            ? "Click Open icon to enter PIN"
+            ? "Click icon to enter PIN"
             : hasTrack
             ? (_state.IsBuffering ? "Loading audio..." : track!.Artist)
-            : "Open BetiMusic window to choose a track";
+            : "Open BetiMusic to choose a track";
+
+        WaveformBars.Visibility = _state.IsPlaying ? Visibility.Visible : Visibility.Collapsed;
+        UpdatePlayingAnimations(_state.IsPlaying);
 
         ExpPlayIcon.Visibility = _state.IsPlaying ? Visibility.Collapsed : Visibility.Visible;
         ExpPauseIcon.Visibility = _state.IsPlaying ? Visibility.Visible : Visibility.Collapsed;
@@ -235,8 +537,9 @@ public partial class IslandWindow : Window
         ExpPlayBtn.IsEnabled = hasTrack;
         ExpNextBtn.IsEnabled = hasTrack;
 
-        TimeCurText.Text = LyricsHelper.FormatTime(_state.CurrentTime);
-        TimeDurText.Text = LyricsHelper.FormatTime(_state.Duration);
+        TimeCurText.Text = FormatClockMinSec(_state.CurrentTime);
+        double remaining = _state.Duration > 0 ? Math.Max(0, _state.Duration - _state.CurrentTime) : 0;
+        TimeRemText.Text = $"-{FormatClockMinSec(remaining)}";
 
         if (!_isSeeking)
         {
@@ -248,82 +551,133 @@ public partial class IslandWindow : Window
             _suppressSliderEvents = false;
         }
 
-        ShuffleBtn.Foreground = _state.IsShuffle ? BrushCoastal : BrushMuted;
-        RepeatBtn.Foreground = _state.IsRepeat ? BrushCoastal : BrushMuted;
+        // Lyrics Quote icon styling (filled bright white when ON, outline muted when OFF - exact Image 1 & 2!)
+        LyricsToggleBtn.IsEnabled = hasTrack;
+        LyricsQuoteOutline.Fill = _lyricsMode ? BrushWhite : System.Windows.Media.Brushes.Transparent;
+        LyricsQuoteOutline.Stroke = _lyricsMode ? BrushWhite : BrushMuted;
+        LyricsQuoteMarks.Foreground = _lyricsMode ? BrushSandInk : BrushMuted;
+
+        FavBtn.IsEnabled = hasTrack;
+        FavHeartPath.Stroke = _state.IsFavorite ? BrushCoastal : BrushMuted;
+        FavHeartPath.Fill = _state.IsFavorite ? BrushCoastal : System.Windows.Media.Brushes.Transparent;
+
+        StylePill(ShuffleBtn, _state.IsShuffle);
+        StylePill(RepeatBtn, _state.IsRepeat);
+
+        SaveOfflineBtn.IsEnabled = hasTrack && !_state.IsSavingOffline;
+        SaveOfflineBtn.Content = _state.IsSavingOffline ? "..." : _state.IsTrackOffline ? "Saved" : "Save";
+        StylePill(SaveOfflineBtn, _state.IsTrackOffline);
 
         _suppressSliderEvents = true;
         int volPct = (int)Math.Round(Math.Clamp(_state.Volume, 0, 1) * 100);
         VolSlider.Value = volPct;
+        VolPctText.Text = $"{volPct}%";
         _suppressSliderEvents = false;
-        MuteBtn.Foreground = volPct == 0 ? BrushSand : BrushMuted;
-
-        FavBtn.IsEnabled = hasTrack;
-        FavBtn.Foreground = _state.IsFavorite ? BrushCoastal : BrushMuted;
-        FavHeartPath.Fill = _state.IsFavorite ? BrushCoastal : System.Windows.Media.Brushes.Transparent;
-
-        TabLyricsBtn.IsEnabled = hasTrack;
+        MuteBtn.Content = volPct == 0 ? "Muted" : "Vol";
 
         string amb = string.IsNullOrEmpty(_state.AmbientMode) ? "off" : _state.AmbientMode.ToLowerInvariant();
-        TabAmbientBtn.Content = amb == "rain" ? "Rain" : amb == "waves" ? "Waves" : "Ambient";
-        AmbientStatusText.Text = amb.ToUpperInvariant();
-        StyleAmbientPill(AmbOffBtn, amb == "off");
-        StyleAmbientPill(AmbRainBtn, amb == "rain");
-        StyleAmbientPill(AmbWavesBtn, amb == "waves");
+        StyleSandPill(AmbOffBtn, amb == "off");
+        StyleSandPill(AmbRainBtn, amb == "rain");
+        StyleSandPill(AmbWavesBtn, amb == "waves");
         AmbientLevelRow.Visibility = amb == "off" ? Visibility.Collapsed : Visibility.Visible;
 
         _suppressSliderEvents = true;
         AmbientSlider.Value = Math.Clamp(Math.Round(_state.AmbientVolume * 100), 5, 65);
         _suppressSliderEvents = false;
 
-        SaveOfflineBtn.IsEnabled = hasTrack && !_state.IsSavingOffline;
-        SaveOfflineBtn.Content = _state.IsSavingOffline ? "..." : _state.IsTrackOffline ? "Saved" : "Save";
-        SaveOfflineBtn.Foreground = _state.IsTrackOffline ? BrushCoastal : BrushMuted;
-
         bool hasSleep = _state.SleepRemainingSec.HasValue && _state.SleepRemainingSec.Value > 0;
         int minsLeft = hasSleep ? (int)Math.Ceiling(_state.SleepRemainingSec!.Value / 60.0) : 0;
-        TabSleepBtn.Content = hasSleep ? $"{minsLeft}m" : "Sleep";
         SleepStatusText.Text = hasSleep ? $"{minsLeft}m left" : "Off";
 
-        UpdateTabStyles();
+        StyleSandPill(EdgeAutoHideBtn, _settings.EdgeMode == "autohide");
+        StyleSandPill(EdgeStickBtn, _settings.EdgeMode == "stick");
 
-        if (_activePanel == "queue") RenderQueue();
-        if (_activePanel == "lyrics")
+        if (_pageIdx == 2 && _mode == ViewMode.Expanded) RenderQueue();
+
+        if (_lyricsMode)
         {
-            int durKey = _state.Duration > 0 ? (int)Math.Round(_state.Duration) : 0;
-            var pref = track != null ? LyricsHelper.LoadPref(track.Id) : new LyricsPref();
-            string expectedKey = track != null ? $"{track.Id}:{durKey}:{pref.Query ?? ""}" : "";
-            if (expectedKey != _lastLyricsKey)
+            bool hasDur = _state.Duration > 0;
+            bool needFetch = track == null
+                ? _fetchedTrackId != ""
+                : track.Id != _fetchedTrackId || (!_fetchedHadDuration && hasDur && !_lyricsLoading);
+
+            if (needFetch)
             {
                 _ = EnsureLyricsLoadedAsync();
             }
-            else
+            else if (!_lyricsLoading)
             {
-                UpdateActiveLyricLine(false);
+                UpdateActiveLyricLine();
             }
         }
+
+        UpdateCompactBarVisual();
     }
 
-    private static void StyleAmbientPill(System.Windows.Controls.Button btn, bool active)
+    private static void StylePill(System.Windows.Controls.Button btn, bool active)
+    {
+        btn.Background = active ? BrushCoastal : BrushPillIdle;
+        btn.Foreground = active ? BrushSandInk : BrushWhite;
+    }
+
+    private static void StyleSandPill(System.Windows.Controls.Button btn, bool active)
     {
         btn.Background = active ? BrushSand : BrushPillIdle;
-        btn.Foreground = active ? BrushSandInk : BrushText;
+        btn.Foreground = active ? BrushSandInk : BrushWhite;
     }
 
     // ==================== DRAG & EDGE AUTO-HIDE ====================
+    private static bool IsInteractiveSource(DependencyObject? source)
+    {
+        var cur = source;
+        while (cur != null)
+        {
+            if (cur is System.Windows.Controls.Primitives.ButtonBase
+                || cur is System.Windows.Controls.Slider
+                || cur is Thumb
+                || cur is System.Windows.Controls.Primitives.ScrollBar
+                || cur is System.Windows.Controls.TextBox
+                || (cur is FrameworkElement fe && fe.Tag as string == "no-drag"))
+            {
+                return true;
+            }
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return false;
+    }
+
     private void OnDragSurfaceDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton != MouseButton.Left) return;
-        var el = sender as UIElement;
-        if (el == null) return;
+        if (sender is not UIElement el) return;
+        if (IsInteractiveSource(e.OriginalSource as DependencyObject)) return;
 
-        var screenPt = PointToScreen(e.GetPosition(this));
-        var dpi = VisualTreeHelper.GetDpi(this);
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
+
+        _dragHwnd = hwnd;
+        _dragStartCursorPx = Forms.Control.MousePosition;
+        if (GetWindowRect(hwnd, out var rect))
+        {
+            _dragStartLeftPx = rect.Left;
+            _dragStartTopPx = rect.Top;
+            _dragWidthPx = Math.Max(1, rect.Right - rect.Left);
+            _dragHeightPx = Math.Max(1, rect.Bottom - rect.Top);
+        }
+        else
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            _dragStartLeftPx = (int)Math.Round(Left * dpi.DpiScaleX);
+            _dragStartTopPx = (int)Math.Round(Top * dpi.DpiScaleY);
+            _dragWidthPx = (int)Math.Round(Width * dpi.DpiScaleX);
+            _dragHeightPx = (int)Math.Round(Height * dpi.DpiScaleY);
+        }
+
         _isPointerDown = true;
         _didDrag = false;
         _pendingDockSide = null;
-        _dragStartScreen = new System.Windows.Point(screenPt.X / dpi.DpiScaleX, screenPt.Y / dpi.DpiScaleY);
-        _dragStartLeft = Left;
-        _dragStartTop = Top;
+        _lastAppliedX = _dragStartLeftPx;
+        _lastAppliedY = _dragStartTopPx;
         el.CaptureMouse();
         e.Handled = true;
     }
@@ -331,64 +685,165 @@ public partial class IslandWindow : Window
     private void OnDragSurfaceMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
         if (!_isPointerDown) return;
-        var screenPt = PointToScreen(e.GetPosition(this));
-        var dpi = VisualTreeHelper.GetDpi(this);
-        double sx = screenPt.X / dpi.DpiScaleX;
-        double sy = screenPt.Y / dpi.DpiScaleY;
+        e.Handled = true;
 
-        double dx = sx - _dragStartScreen.X;
-        double dy = sy - _dragStartScreen.Y;
-        if (!_didDrag && Math.Sqrt(dx * dx + dy * dy) > 5)
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            ResetDragState(sender as UIElement);
+            return;
+        }
+
+        var curPx = Forms.Control.MousePosition;
+        int dxPx = curPx.X - _dragStartCursorPx.X;
+        int dyPx = curPx.Y - _dragStartCursorPx.Y;
+
+        if (!_didDrag && (dxPx * dxPx + dyPx * dyPx) > 25)
         {
             _didDrag = true;
         }
         if (!_didDrag) return;
 
-        var (wa, _, _) = GetCurrentWorkArea();
+        var wa = Forms.Screen.FromPoint(curPx).WorkingArea;
+
+        int targetX;
+        int targetY;
 
         if (_mode == ViewMode.Docked)
         {
-            Left = _dockedSide == "left" ? wa.Left : wa.Right - Width;
-            Top = Math.Clamp(_dragStartTop + dy, wa.Top + 16, wa.Bottom - Height - 16);
+            if (_dockedSide == "top")
+            {
+                targetY = wa.Top;
+                targetX = Math.Clamp(_dragStartLeftPx + dxPx, wa.Left + 16, Math.Max(wa.Left + 16, wa.Right - _dragWidthPx - 16));
+            }
+            else
+            {
+                targetX = _dockedSide == "left" ? wa.Left : wa.Right - _dragWidthPx;
+                targetY = Math.Clamp(_dragStartTopPx + dyPx, wa.Top + 16, Math.Max(wa.Top + 16, wa.Bottom - _dragHeightPx - 16));
+            }
+
+            if (targetX != _lastAppliedX || targetY != _lastAppliedY)
+            {
+                _lastAppliedX = targetX;
+                _lastAppliedY = targetY;
+                SetWindowPos(_dragHwnd, IntPtr.Zero, targetX, targetY, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
             return;
         }
 
-        double rawX = _dragStartLeft + dx;
-        double rawY = _dragStartTop + dy;
-        Left = Math.Clamp(rawX, wa.Left, Math.Max(wa.Left, wa.Right - Width));
-        Top = Math.Clamp(rawY, wa.Top, Math.Max(wa.Top, wa.Bottom - Height));
+        int rawX = _dragStartLeftPx + dxPx;
+        int rawY = _dragStartTopPx + dyPx;
+        targetX = Math.Clamp(rawX, wa.Left, Math.Max(wa.Left, wa.Right - _dragWidthPx));
+        targetY = Math.Clamp(rawY, wa.Top, Math.Max(wa.Top, wa.Bottom - _dragHeightPx));
 
-        const double edgePx = 18;
-        bool nearLeft = rawX <= wa.Left + edgePx || sx <= wa.Left + 24;
-        bool nearRight = rawX + Width >= wa.Right - edgePx || sx >= wa.Right - 24;
+        if (targetX != _lastAppliedX || targetY != _lastAppliedY)
+        {
+            _lastAppliedX = targetX;
+            _lastAppliedY = targetY;
+            SetWindowPos(_dragHwnd, IntPtr.Zero, targetX, targetY, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
 
-        _pendingDockSide = nearLeft ? "left" : nearRight ? "right" : null;
-        IslandShell.BorderBrush = _pendingDockSide != null ? BrushCoastal : BrushBorderNormal;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        int sideEdgePx = (int)Math.Round(18 * dpi.DpiScaleX);
+        int topEdgePx = (int)Math.Round(14 * dpi.DpiScaleY);
+        int cursorSidePx = (int)Math.Round(24 * dpi.DpiScaleX);
+        int cursorTopPx = (int)Math.Round(18 * dpi.DpiScaleY);
+
+        bool nearLeft = rawX <= wa.Left + sideEdgePx || curPx.X <= wa.Left + cursorSidePx;
+        bool nearRight = rawX + _dragWidthPx >= wa.Right - sideEdgePx || curPx.X >= wa.Right - cursorSidePx;
+        bool nearTop = rawY <= wa.Top + topEdgePx || curPx.Y <= wa.Top + cursorTopPx;
+
+        if (_settings.EdgeMode == "autohide")
+        {
+            string? nextDock = nearTop ? "top" : nearLeft ? "left" : nearRight ? "right" : null;
+            if (nextDock != _pendingDockSide)
+            {
+                _pendingDockSide = nextDock;
+                IslandShell.BorderBrush = _pendingDockSide != null ? BrushCoastal : GetNormalShellBorder();
+            }
+        }
+        else
+        {
+            // Stick Notch mode: top snaps flush as Notch; dragging to left/right edge still lets you hide!
+            string? nextDock = nearLeft ? "left" : nearRight ? "right" : nearTop ? "top" : null;
+            if (nextDock != _pendingDockSide)
+            {
+                _pendingDockSide = nextDock;
+                IslandShell.BorderBrush = (nextDock == "left" || nextDock == "right")
+                    ? BrushCoastal
+                    : nextDock == "top"
+                    ? BrushSand
+                    : GetNormalShellBorder();
+            }
+        }
+    }
+
+    private void ResetDragState(UIElement? el)
+    {
+        _isPointerDown = false;
+        _didDrag = false;
+        _pendingDockSide = null;
+        if (el != null && el.IsMouseCaptured) el.ReleaseMouseCapture();
+        IslandShell.BorderBrush = GetNormalShellBorder();
+    }
+
+    private void OnDragLostCapture(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (!_isPointerDown) return;
+        _isPointerDown = false;
+        _didDrag = false;
+        _pendingDockSide = null;
+        IslandShell.BorderBrush = GetNormalShellBorder();
     }
 
     private void OnDragSurfaceUp(object sender, MouseButtonEventArgs e)
     {
         if (!_isPointerDown) return;
-        _isPointerDown = false;
-        (sender as UIElement)?.ReleaseMouseCapture();
-        IslandShell.BorderBrush = BrushBorderNormal;
+        bool dragged = _didDrag;
+        string? dockSide = _pendingDockSide;
+        ResetDragState(sender as UIElement);
 
-        if (_didDrag)
+        if (dragged)
         {
-            if (_mode != ViewMode.Docked && _pendingDockSide != null)
+            if (_mode != ViewMode.Docked)
             {
-                _dockedSide = _pendingDockSide;
-                _pendingDockSide = null;
-                ApplyLayout(ViewMode.Docked, null);
+                if (_settings.EdgeMode == "autohide" && dockSide != null)
+                {
+                    _dockedSide = dockSide;
+                    _stuckTop = false;
+                    ApplyLayout(ViewMode.Docked);
+                }
+                else if (_settings.EdgeMode == "stick")
+                {
+                    if (dockSide == "left" || dockSide == "right")
+                    {
+                        _dockedSide = dockSide;
+                        ApplyLayout(ViewMode.Docked);
+                        e.Handled = true;
+                        return;
+                    }
+
+                    bool shouldStickTop = dockSide == "top";
+                    if (shouldStickTop != _stuckTop)
+                    {
+                        _stuckTop = shouldStickTop;
+                        _settings.StuckTop = _stuckTop;
+                        IslandSettingsStore.Save(_settings);
+                        ApplyLayout(_mode);
+                    }
+                    else if (_stuckTop)
+                    {
+                        var (wa, _, _) = GetCurrentWorkArea();
+                        Top = Math.Round(wa.Top);
+                    }
+                }
             }
             e.Handled = true;
             return;
         }
 
-        // Clean tap (no drag): toggle docked -> compact or compact -> expanded
         if (_mode == ViewMode.Docked)
         {
-            ApplyLayout(ViewMode.Compact, null);
+            ApplyLayout(ViewMode.Compact);
         }
         else if (_mode == ViewMode.Compact)
         {
@@ -398,13 +853,13 @@ public partial class IslandWindow : Window
             }
             else
             {
-                ApplyLayout(ViewMode.Expanded, null);
+                ApplyLayout(ViewMode.Expanded);
             }
         }
         e.Handled = true;
     }
 
-    // ==================== LYRICS PANEL ====================
+    // ==================== CINEMA 3-LINE SYNCED LYRICS ====================
     private LyricsCandidate? GetActiveCandidate()
     {
         var list = _lyricsResult?.Candidates;
@@ -425,43 +880,74 @@ public partial class IslandWindow : Window
         return null;
     }
 
+    private LyricsPref GetCachedPref(string trackId)
+    {
+        if (_prefsCache.TryGetValue(trackId, out var cached)) return cached;
+        var loaded = LyricsHelper.LoadPref(trackId);
+        _prefsCache[trackId] = loaded;
+        return loaded;
+    }
+
+    private void SaveCachedPref(string trackId, LyricsPref pref)
+    {
+        _prefsCache[trackId] = pref;
+        LyricsHelper.SavePref(trackId, pref);
+    }
+
     private async Task EnsureLyricsLoadedAsync(string? forceManualQuery = null)
     {
         var track = _state.CurrentTrack;
         if (track == null)
         {
+            _lyricsFetchSeq += 1;
+            _fetchedTrackId = "";
+            _fetchedHadDuration = false;
+            _fetchedQuery = "";
             _lyricsResult = null;
-            RenderLyricsBody();
+            _lyricsLoading = false;
+            RenderLyricsPane();
             return;
         }
 
-        var pref = LyricsHelper.LoadPref(track.Id);
+        var pref = GetCachedPref(track.Id);
         _lyricsOffsetSec = pref.OffsetSec;
-        int durKey = _state.Duration > 0 ? (int)Math.Round(_state.Duration) : 0;
+        bool hasDur = _state.Duration > 0;
+        int durKey = hasDur ? (int)Math.Round(_state.Duration) : 0;
         string qToUse = forceManualQuery ?? pref.Query ?? "";
-        string key = $"{track.Id}:{durKey}:{qToUse}";
 
-        if (forceManualQuery == null && key == _lastLyricsKey && _lyricsResult != null)
+        bool sameTrackAndReady = forceManualQuery == null
+            && track.Id == _fetchedTrackId
+            && qToUse == _fetchedQuery
+            && (_fetchedHadDuration || !hasDur)
+            && (_lyricsResult != null || _lyricsLoading);
+
+        if (sameTrackAndReady)
         {
-            UpdateActiveLyricLine(false);
+            if (!_lyricsLoading) UpdateActiveLyricLine();
             return;
         }
 
-        _lastLyricsKey = key;
+        _fetchedTrackId = track.Id;
+        _fetchedHadDuration = hasDur;
+        _fetchedQuery = qToUse;
+
+        string cacheKey = $"{track.Id}:{(hasDur ? durKey : 0)}:{qToUse}";
         if (!string.IsNullOrEmpty(qToUse)) LyrSearchInput.Text = qToUse;
 
-        if (forceManualQuery == null && _lyricsCache.TryGetValue(key, out var cached))
+        if (forceManualQuery == null && _lyricsCache.TryGetValue(cacheKey, out var cached))
         {
+            _lyricsFetchSeq += 1;
             _lyricsResult = cached;
             _lyricsCandidateIdx = FindSavedCandidateIdx(cached, pref.CandidateId);
             _lyricsLoading = false;
-            RenderLyricsBody();
+            RenderLyricsPane();
             return;
         }
 
+        int seq = ++_lyricsFetchSeq;
         _lyricsLoading = true;
         _lyricsResult = null;
-        RenderLyricsBody();
+        RenderLyricsPane();
 
         string qs = !string.IsNullOrEmpty(qToUse)
             ? $"q={Uri.EscapeDataString(qToUse)}"
@@ -469,14 +955,18 @@ public partial class IslandWindow : Window
         if (durKey > 0) qs += $"&duration={durKey}";
 
         var data = await _fetchLyricsAsync(qs);
-        _lyricsCache[key] = data;
+
+        // Discard stale response if user switched songs or triggered a newer fetch
+        if (seq != _lyricsFetchSeq) return;
+
+        _lyricsCache[cacheKey] = data;
         _lyricsResult = data;
 
         if (forceManualQuery != null)
         {
             _lyricsCandidateIdx = 0;
             long? firstId = data.Candidates?.FirstOrDefault()?.Id;
-            LyricsHelper.SavePref(track.Id, new LyricsPref
+            SaveCachedPref(track.Id, new LyricsPref
             {
                 OffsetSec = _lyricsOffsetSec,
                 Query = forceManualQuery,
@@ -490,7 +980,7 @@ public partial class IslandWindow : Window
         }
 
         _lyricsLoading = false;
-        RenderLyricsBody();
+        RenderLyricsPane();
     }
 
     private static int FindSavedCandidateIdx(LyricsResponse resp, long? savedId)
@@ -500,9 +990,14 @@ public partial class IslandWindow : Window
         return idx >= 0 ? idx : 0;
     }
 
-    private void RenderLyricsBody()
+    private void UpdateLyricsToolsVisibility()
     {
-        var track = _state.CurrentTrack;
+        bool show = _lyricsHovered || LyrSearchRow.Visibility == Visibility.Visible || (!_lyricsLoading && _lyricsResult != null && !_lyricsResult.Found);
+        LyrOverlayControls.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void RenderLyricsPane()
+    {
         var cands = _lyricsResult?.Candidates;
         var cand = GetActiveCandidate();
 
@@ -518,84 +1013,53 @@ public partial class IslandWindow : Window
         }
 
         _lyricsLines = LyricsHelper.ParseLrc(cand?.SyncedLyrics);
-        _lyricsLineButtons.Clear();
-        _lastActiveLineIdx = -1;
-        LyrLinesStack.Children.Clear();
+        _currentLineIdx = -1;
 
         LyrOffsetPanel.Visibility = _lyricsLines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         LyrOffsetResetBtn.Content = _lyricsOffsetSec > 0 ? $"+{_lyricsOffsetSec:0.0}s" : $"{_lyricsOffsetSec:0.0}s";
         LyrOffsetResetBtn.IsEnabled = Math.Abs(_lyricsOffsetSec) > 0.01;
 
-        if (track == null)
-        {
-            LyrLinesStack.Children.Add(MakeStatusText("Play a track to view lyrics."));
-            return;
-        }
         if (_lyricsLoading)
         {
-            LyrLinesStack.Children.Add(MakeStatusText("Finding lyrics..."));
+            CinemaLyricsView.Visibility = Visibility.Visible;
+            PlainLyricsScroll.Visibility = Visibility.Collapsed;
+            LyrPrevText.Text = "";
+            LyrCurrentText.Text = "Finding lyrics...";
+            LyrNextText.Text = "";
+            UpdateLyricsToolsVisibility();
             return;
         }
 
         if (_lyricsLines.Count > 0)
         {
-            for (int i = 0; i < _lyricsLines.Count; i++)
-            {
-                var line = _lyricsLines[i];
-                var btn = new System.Windows.Controls.Button
-                {
-                    Content = new TextBlock
-                    {
-                        Text = line.Text,
-                        TextWrapping = TextWrapping.Wrap,
-                        LineHeight = 16
-                    },
-                    HorizontalContentAlignment = System.Windows.HorizontalAlignment.Left,
-                    Background = System.Windows.Media.Brushes.Transparent,
-                    Foreground = BrushMuted,
-                    BorderThickness = new Thickness(0),
-                    Padding = new Thickness(8, 5, 8, 5),
-                    Margin = new Thickness(0, 1, 0, 1),
-                    FontSize = 11.5,
-                    Cursor = System.Windows.Input.Cursors.Hand
-                };
-                btn.Click += (_, _) => _sendCommand("seek", Math.Max(0, line.TimeSec - _lyricsOffsetSec));
-                _lyricsLineButtons.Add(btn);
-                LyrLinesStack.Children.Add(btn);
-            }
-            UpdateActiveLyricLine(true);
+            CinemaLyricsView.Visibility = Visibility.Visible;
+            PlainLyricsScroll.Visibility = Visibility.Collapsed;
+            UpdateActiveLyricLine();
+            UpdateLyricsToolsVisibility();
             return;
         }
 
         if (!string.IsNullOrWhiteSpace(cand?.PlainLyrics))
         {
-            LyrLinesStack.Children.Add(new TextBlock
-            {
-                Text = cand.PlainLyrics,
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = BrushText,
-                FontSize = 11.5,
-                LineHeight = 18
-            });
+            CinemaLyricsView.Visibility = Visibility.Collapsed;
+            PlainLyricsScroll.Visibility = Visibility.Visible;
+            PlainLyricsText.Text = cand.PlainLyrics;
+            UpdateLyricsToolsVisibility();
             return;
         }
 
+        CinemaLyricsView.Visibility = Visibility.Visible;
+        PlainLyricsScroll.Visibility = Visibility.Collapsed;
+        LyrPrevText.Text = "";
+        LyrCurrentText.Text = "No lyrics found";
+        LyrNextText.Text = "Click Find to search song title";
         LyrSearchRow.Visibility = Visibility.Visible;
-        LyrLinesStack.Children.Add(MakeStatusText("No lyrics found. Search title above."));
+        UpdateLyricsToolsVisibility();
     }
 
-    private static TextBlock MakeStatusText(string text) => new()
+    private void UpdateActiveLyricLine()
     {
-        Text = text,
-        Foreground = BrushMuted,
-        FontSize = 11.5,
-        HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-        Margin = new Thickness(0, 24, 0, 0)
-    };
-
-    private void UpdateActiveLyricLine(bool force)
-    {
-        if (_lyricsLines.Count == 0 || _lyricsLineButtons.Count == 0) return;
+        if (_lyricsLines.Count == 0) return;
         double effective = _state.CurrentTime + _lyricsOffsetSec + 0.15;
         int idx = -1;
         for (int i = 0; i < _lyricsLines.Count; i++)
@@ -603,82 +1067,197 @@ public partial class IslandWindow : Window
             if (effective >= _lyricsLines[i].TimeSec) idx = i;
             else break;
         }
-        if (idx == _lastActiveLineIdx && !force) return;
-        _lastActiveLineIdx = idx;
 
-        for (int i = 0; i < _lyricsLineButtons.Count; i++)
+        bool changed = idx != _currentLineIdx;
+        _currentLineIdx = idx;
+
+        if (idx < 0)
         {
-            var btn = _lyricsLineButtons[i];
-            if (i == idx)
-            {
-                btn.Background = BrushActiveBg;
-                btn.Foreground = BrushText;
-                btn.FontWeight = FontWeights.Bold;
-                btn.FontSize = 12.5;
-                btn.Opacity = 1.0;
-            }
-            else
-            {
-                btn.Background = System.Windows.Media.Brushes.Transparent;
-                btn.Foreground = BrushMuted;
-                btn.FontWeight = FontWeights.Normal;
-                btn.FontSize = 11.5;
-                btn.Opacity = (idx >= 0 && i < idx) ? 0.5 : 0.88;
-            }
+            LyrPrevText.Text = "";
+            LyrCurrentText.Text = _lyricsLines[0].Text;
+            LyrNextText.Text = _lyricsLines.Count > 1 ? _lyricsLines[1].Text : "";
+        }
+        else
+        {
+            LyrPrevText.Text = idx > 0 ? _lyricsLines[idx - 1].Text : "";
+            LyrCurrentText.Text = _lyricsLines[idx].Text;
+            LyrNextText.Text = idx + 1 < _lyricsLines.Count ? _lyricsLines[idx + 1].Text : "";
         }
 
-        if (idx >= 0 && idx < _lyricsLineButtons.Count)
-        {
-            var target = _lyricsLineButtons[idx];
-            target.UpdateLayout();
-            try
-            {
-                var rel = target.TransformToAncestor(LyrLinesStack).Transform(new System.Windows.Point(0, 0));
-                double desired = rel.Y - (LyrScroll.ViewportHeight / 2.0) + (target.ActualHeight / 2.0);
-                LyrScroll.ScrollToVerticalOffset(Math.Max(0, desired));
-            }
-            catch { }
-        }
+        if (changed) AnimateLyricGlide();
+        UpdateCompactBarVisual();
     }
 
-    // ==================== QUEUE PANEL ====================
+    // ==================== QUEUE PAGE ====================
     private void RenderQueue()
     {
         var q = _state.Queue ?? new List<TrackInfo>();
-        QueueHeaderText.Text = $"Up Next ({q.Count})";
+        QueueHeaderText.Text = "Up Next";
+        QueueCountText.Text = q.Count > 0 ? $"{q.Count} tracks" : "";
         QueueListStack.Children.Clear();
         if (q.Count == 0)
         {
-            QueueListStack.Children.Add(MakeStatusText("Queue is empty."));
+            QueueListStack.Children.Add(new TextBlock
+            {
+                Text = "Queue is empty.",
+                Foreground = BrushMuted,
+                FontSize = 11.5,
+                Margin = new Thickness(2, 14, 0, 0)
+            });
             return;
         }
 
-        foreach (var item in q.Take(14))
+        var rowStyle = TryFindResource("QueueRowBtn") as Style;
+        var activeBg = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x28, 0x6F, 0x9F, 0xC8));
+
+        int idx = 0;
+        foreach (var item in q.Take(16))
         {
+            idx += 1;
             bool active = _state.CurrentTrack != null && _state.CurrentTrack.Id == item.Id;
+
+            var rowGrid = new Grid();
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var numBlock = new TextBlock
+            {
+                Text = active ? "●" : $"{idx:D2}",
+                Foreground = active ? BrushSand : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x64, 0x77, 0x8C)),
+                FontSize = active ? 9 : 10,
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(numBlock, 0);
+            rowGrid.Children.Add(numBlock);
+
+            var titleBlock = new TextBlock
+            {
+                Text = item.Title,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(titleBlock, 1);
+            rowGrid.Children.Add(titleBlock);
+
+            if (active)
+            {
+                var nowBadge = new TextBlock
+                {
+                    Text = "Now",
+                    Foreground = BrushCoastal,
+                    FontSize = 10,
+                    FontWeight = FontWeights.Bold,
+                    Margin = new Thickness(8, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(nowBadge, 2);
+                rowGrid.Children.Add(nowBadge);
+            }
+
             var btn = new System.Windows.Controls.Button
             {
-                Content = new TextBlock
-                {
-                    Text = active ? $"●  {item.Title}" : item.Title,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                },
-                HorizontalContentAlignment = System.Windows.HorizontalAlignment.Left,
-                Background = active ? BrushActiveBg : System.Windows.Media.Brushes.Transparent,
-                Foreground = active ? BrushText : BrushMuted,
-                FontWeight = active ? FontWeights.Bold : FontWeights.Normal,
-                FontSize = 11.5,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(8, 6, 8, 6),
-                Margin = new Thickness(0, 1, 0, 1),
-                Cursor = System.Windows.Input.Cursors.Hand
+                Style = rowStyle,
+                Content = rowGrid,
+                Background = active ? activeBg : System.Windows.Media.Brushes.Transparent,
+                Foreground = active ? BrushWhite : BrushMuted,
+                FontWeight = active ? FontWeights.Bold : FontWeights.Medium
             };
             btn.Click += (_, _) => _sendCommand("selectQueueTrack", item.Id);
             QueueListStack.Children.Add(btn);
         }
     }
 
-    // ==================== BUTTON HANDLERS ====================
+    // ==================== BUTTON & HOVER HANDLERS ====================
+    private void OnCompactMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (_isPointerDown) return;
+        _compactHovered = true;
+        UpdateCompactBarVisual();
+    }
+
+    private void OnCompactMouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (_isPointerDown) return;
+        _compactHovered = false;
+        UpdateCompactBarVisual();
+    }
+
+    private void OnLyricsPaneEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        _lyricsHovered = true;
+        UpdateLyricsToolsVisibility();
+    }
+
+    private void OnLyricsPaneLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        _lyricsHovered = false;
+        UpdateLyricsToolsVisibility();
+    }
+
+    private void OnPrevPageClick(object sender, RoutedEventArgs e)
+    {
+        _pageIdx = (_pageIdx - 1 + TotalPages) % TotalPages;
+        ApplyLayout(ViewMode.Expanded);
+        AnimatePageSlide(-1);
+    }
+
+    private void OnNextPageClick(object sender, RoutedEventArgs e)
+    {
+        _pageIdx = (_pageIdx + 1) % TotalPages;
+        ApplyLayout(ViewMode.Expanded);
+        AnimatePageSlide(1);
+    }
+
+    private void SwitchToDot(int nextIdx)
+    {
+        if (nextIdx == _pageIdx) return;
+        int dir = nextIdx > _pageIdx ? 1 : -1;
+        _pageIdx = nextIdx;
+        ApplyLayout(ViewMode.Expanded);
+        AnimatePageSlide(dir);
+    }
+
+    private void OnDot0Click(object sender, MouseButtonEventArgs e) { if (_didDrag) return; SwitchToDot(0); e.Handled = true; }
+    private void OnDot1Click(object sender, MouseButtonEventArgs e) { if (_didDrag) return; SwitchToDot(1); e.Handled = true; }
+    private void OnDot2Click(object sender, MouseButtonEventArgs e) { if (_didDrag) return; SwitchToDot(2); e.Handled = true; }
+    private void OnDot3Click(object sender, MouseButtonEventArgs e) { if (_didDrag) return; SwitchToDot(3); e.Handled = true; }
+
+    private void OnToggleLyricsModeClick(object sender, RoutedEventArgs e)
+    {
+        _lyricsMode = !_lyricsMode;
+        _pageIdx = 0;
+        ApplyLayout(ViewMode.Expanded);
+        RenderState();
+    }
+
+    private void OnPrevLyricClick(object sender, MouseButtonEventArgs e)
+    {
+        if (_didDrag) return;
+        if (_currentLineIdx > 0 && _currentLineIdx - 1 < _lyricsLines.Count)
+        {
+            _sendCommand("seek", Math.Max(0, _lyricsLines[_currentLineIdx - 1].TimeSec - _lyricsOffsetSec));
+        }
+        e.Handled = true;
+    }
+
+    private void OnNextLyricClick(object sender, MouseButtonEventArgs e)
+    {
+        if (_didDrag) return;
+        if (_currentLineIdx >= 0 && _currentLineIdx + 1 < _lyricsLines.Count)
+        {
+            _sendCommand("seek", Math.Max(0, _lyricsLines[_currentLineIdx + 1].TimeSec - _lyricsOffsetSec));
+        }
+        e.Handled = true;
+    }
+
+    private void OnArtworkClick(object sender, MouseButtonEventArgs e)
+    {
+        if (_didDrag) return;
+        _sendCommand("openMainWindow", null);
+        e.Handled = true;
+    }
     private void OnPrevClick(object sender, RoutedEventArgs e) => _sendCommand("prev", null);
     private void OnPlayPauseClick(object sender, RoutedEventArgs e) => _sendCommand("togglePlay", null);
     private void OnNextClick(object sender, RoutedEventArgs e) => _sendCommand("next", null);
@@ -687,7 +1266,7 @@ public partial class IslandWindow : Window
     private void OnFavoriteClick(object sender, RoutedEventArgs e) => _sendCommand("toggleFavorite", null);
     private void OnSaveOfflineClick(object sender, RoutedEventArgs e) => _sendCommand("toggleOffline", null);
     private void OnOpenMainClick(object sender, RoutedEventArgs e) => _sendCommand("openMainWindow", null);
-    private void OnCollapseClick(object sender, RoutedEventArgs e) => ApplyLayout(ViewMode.Compact, null);
+    private void OnCollapseClick(object sender, RoutedEventArgs e) => ApplyLayout(ViewMode.Compact);
 
     private void OnSeekStart(object sender, MouseButtonEventArgs e) => _isSeeking = true;
     private void OnSeekEnd(object sender, MouseButtonEventArgs e)
@@ -701,6 +1280,7 @@ public partial class IslandWindow : Window
         if (_suppressSliderEvents || _sendCommand == null) return;
         double v = Math.Clamp(e.NewValue / 100.0, 0, 1);
         if (v > 0) _lastNonZeroVol = v;
+        VolPctText.Text = $"{Math.Round(v * 100)}%";
         _sendCommand("setVolume", v);
     }
 
@@ -717,11 +1297,6 @@ public partial class IslandWindow : Window
         }
     }
 
-    private void OnTabLyricsClick(object sender, RoutedEventArgs e) => ToggleSidePanel("lyrics");
-    private void OnTabAmbientClick(object sender, RoutedEventArgs e) => ToggleSidePanel("ambient");
-    private void OnTabSleepClick(object sender, RoutedEventArgs e) => ToggleSidePanel("sleep");
-    private void OnTabQueueClick(object sender, RoutedEventArgs e) => ToggleSidePanel("queue");
-
     private void OnAmbientOffClick(object sender, RoutedEventArgs e) => _sendCommand("setAmbientMode", "off");
     private void OnAmbientRainClick(object sender, RoutedEventArgs e) => _sendCommand("setAmbientMode", "rain");
     private void OnAmbientWavesClick(object sender, RoutedEventArgs e) => _sendCommand("setAmbientMode", "waves");
@@ -736,8 +1311,63 @@ public partial class IslandWindow : Window
         if (sender is System.Windows.Controls.Button b && int.TryParse(b.Tag?.ToString(), out int mins))
         {
             _sendCommand("setSleepTimer", mins > 0 ? mins : null);
-            ApplyLayout(ViewMode.Expanded, null);
         }
+    }
+
+    private void OnEdgeAutoHideClick(object sender, RoutedEventArgs e)
+    {
+        _settings.EdgeMode = "autohide";
+        _settings.StuckTop = false;
+        _stuckTop = false;
+        IslandSettingsStore.Save(_settings);
+        ApplyLayout(_mode);
+        RenderState();
+    }
+
+    private void OnEdgeStickClick(object sender, RoutedEventArgs e)
+    {
+        _settings.EdgeMode = "stick";
+        _settings.StuckTop = true;
+        _stuckTop = true;
+        IslandSettingsStore.Save(_settings);
+        ApplyLayout(_mode);
+        RenderState();
+    }
+
+    private void OnIslandContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        CtxStartWin.IsChecked = WindowsStartupHelper.IsEnabled();
+        CtxMinimalNotch.IsChecked = _settings.MinimalNotch;
+        CtxStickNotch.IsChecked = _settings.EdgeMode == "stick";
+    }
+
+    private void OnCtxStartWinClick(object sender, RoutedEventArgs e)
+    {
+        bool next = !WindowsStartupHelper.IsEnabled();
+        WindowsStartupHelper.SetEnabled(next);
+        _sendCommand("syncTrayMenus", null);
+    }
+
+    private void OnCtxMinimalNotchClick(object sender, RoutedEventArgs e)
+    {
+        ToggleMinimalNotch();
+    }
+
+    private void OnCtxStickNotchClick(object sender, RoutedEventArgs e)
+    {
+        if (_settings.EdgeMode == "stick")
+        {
+            OnEdgeAutoHideClick(sender, e);
+        }
+        else
+        {
+            OnEdgeStickClick(sender, e);
+        }
+    }
+
+    private void OnCtxQuitClick(object sender, RoutedEventArgs e)
+    {
+        _sendCommand("quitApp", null);
     }
 
     private void OnLyrVersionClick(object sender, RoutedEventArgs e)
@@ -746,16 +1376,17 @@ public partial class IslandWindow : Window
         var track = _state.CurrentTrack;
         if (cands == null || cands.Count <= 1 || track == null) return;
         _lyricsCandidateIdx = (_lyricsCandidateIdx + 1) % cands.Count;
-        var pref = LyricsHelper.LoadPref(track.Id);
+        var pref = GetCachedPref(track.Id);
         pref.CandidateId = cands[_lyricsCandidateIdx].Id;
-        LyricsHelper.SavePref(track.Id, pref);
-        RenderLyricsBody();
+        SaveCachedPref(track.Id, pref);
+        RenderLyricsPane();
     }
 
     private void OnLyrSearchToggleClick(object sender, RoutedEventArgs e)
     {
         LyrSearchRow.Visibility = LyrSearchRow.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         if (LyrSearchRow.Visibility == Visibility.Visible) LyrSearchInput.Focus();
+        UpdateLyricsToolsVisibility();
     }
 
     private void OnLyrSearchSubmitClick(object sender, RoutedEventArgs e)
@@ -778,12 +1409,12 @@ public partial class IslandWindow : Window
         var track = _state.CurrentTrack;
         if (track == null) return;
         _lyricsOffsetSec = Math.Clamp(Math.Round((_lyricsOffsetSec + delta) * 10.0) / 10.0, -60, 60);
-        var pref = LyricsHelper.LoadPref(track.Id);
+        var pref = GetCachedPref(track.Id);
         pref.OffsetSec = _lyricsOffsetSec;
-        LyricsHelper.SavePref(track.Id, pref);
+        SaveCachedPref(track.Id, pref);
         LyrOffsetResetBtn.Content = _lyricsOffsetSec > 0 ? $"+{_lyricsOffsetSec:0.0}s" : $"{_lyricsOffsetSec:0.0}s";
         LyrOffsetResetBtn.IsEnabled = Math.Abs(_lyricsOffsetSec) > 0.01;
-        UpdateActiveLyricLine(true);
+        UpdateActiveLyricLine();
     }
 
     private void OnOffsetMinusClick(object sender, RoutedEventArgs e) => NudgeOffset(-0.5);
@@ -793,11 +1424,11 @@ public partial class IslandWindow : Window
         var track = _state.CurrentTrack;
         if (track == null) return;
         _lyricsOffsetSec = 0;
-        var pref = LyricsHelper.LoadPref(track.Id);
+        var pref = GetCachedPref(track.Id);
         pref.OffsetSec = 0;
-        LyricsHelper.SavePref(track.Id, pref);
+        SaveCachedPref(track.Id, pref);
         LyrOffsetResetBtn.Content = "0.0s";
         LyrOffsetResetBtn.IsEnabled = false;
-        UpdateActiveLyricLine(true);
+        UpdateActiveLyricLine();
     }
 }

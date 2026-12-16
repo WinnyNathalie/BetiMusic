@@ -15,6 +15,9 @@ public partial class App : System.Windows.Application
     private MainWindow? _mainWindow;
     private IslandWindow? _islandWindow;
     private Forms.NotifyIcon? _trayIcon;
+    private Forms.ToolStripMenuItem? _trayStartWinItem;
+    private Forms.ToolStripMenuItem? _trayMinimalNotchItem;
+    private Forms.ToolStripMenuItem? _trayStickNotchItem;
     private bool _isQuitting;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -45,6 +48,7 @@ public partial class App : System.Windows.Application
         }, null, -1, false);
 
         bool useLocal = e.Args.Any(a => string.Equals(a, "--local", StringComparison.OrdinalIgnoreCase));
+        bool startMinimized = e.Args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
         string targetUrl = useLocal
             ? "http://localhost:3000"
             : Environment.GetEnvironmentVariable("BETIMUSIC_URL") ?? "https://beti-music.vercel.app";
@@ -56,6 +60,16 @@ public partial class App : System.Windows.Application
                 if (type == "openMainWindow")
                 {
                     ShowMainWindow();
+                    return;
+                }
+                if (type == "quitApp")
+                {
+                    QuitApp();
+                    return;
+                }
+                if (type == "syncTrayMenus")
+                {
+                    SyncTrayCheckmarks();
                     return;
                 }
                 _mainWindow?.DispatchCommand(type, payload);
@@ -72,12 +86,26 @@ public partial class App : System.Windows.Application
 
         SetupTray();
 
-        _mainWindow.Show();
+        if (startMinimized)
+        {
+            // Boot silently in background with only the Floating Dynamic Island visible
+            _mainWindow.ShowInTaskbar = false;
+            _mainWindow.WindowState = WindowState.Minimized;
+            _mainWindow.Show();
+            _mainWindow.Hide();
+            _mainWindow.ShowInTaskbar = true;
+            _mainWindow.WindowState = WindowState.Normal;
+        }
+        else
+        {
+            _mainWindow.Show();
+        }
         _islandWindow.Show();
     }
 
     private void SetupTray()
     {
+        try { Forms.Application.SetHighDpiMode(Forms.HighDpiMode.PerMonitorV2); } catch { }
         Icon trayImg = SystemIcons.Application;
         string iconPath = Path.Combine(AppContext.BaseDirectory, "assets", "icon.png");
         if (File.Exists(iconPath))
@@ -92,15 +120,55 @@ public partial class App : System.Windows.Application
             catch { }
         }
 
-        var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add("Open BetiMusic", null, (_, _) => Dispatcher.Invoke(ShowMainWindow));
-        menu.Items.Add("Show / Hide Floating Island", null, (_, _) => Dispatcher.Invoke(ToggleIsland));
+        var menu = new Forms.ContextMenuStrip
+        {
+            ShowImageMargin = false,
+            ShowCheckMargin = true,
+            Font = new Font("Segoe UI", 8.5f, System.Drawing.FontStyle.Regular, GraphicsUnit.Point),
+            Padding = new Forms.Padding(2, 3, 2, 3)
+        };
+
+        Forms.ToolStripMenuItem MakeItem(string text, EventHandler onClick)
+        {
+            var item = new Forms.ToolStripMenuItem(text)
+            {
+                Padding = new Forms.Padding(4, 1, 10, 1),
+                Margin = new Forms.Padding(0)
+            };
+            item.Click += onClick;
+            return item;
+        }
+
+        menu.Items.Add(MakeItem("Open BetiMusic", (_, _) => Dispatcher.Invoke(ShowMainWindow)));
+        menu.Items.Add(MakeItem("Show / Hide Island", (_, _) => Dispatcher.Invoke(ToggleIsland)));
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Play / Pause", null, (_, _) => Dispatcher.Invoke(() => _mainWindow?.DispatchCommand("togglePlay", null)));
-        menu.Items.Add("Next Track", null, (_, _) => Dispatcher.Invoke(() => _mainWindow?.DispatchCommand("next", null)));
-        menu.Items.Add("Previous Track", null, (_, _) => Dispatcher.Invoke(() => _mainWindow?.DispatchCommand("prev", null)));
+
+        _trayStartWinItem = MakeItem("Start with Windows", (_, _) => Dispatcher.Invoke(() =>
+        {
+            WindowsStartupHelper.SetEnabled(!WindowsStartupHelper.IsEnabled());
+            SyncTrayCheckmarks();
+        }));
+        _trayStartWinItem.Checked = WindowsStartupHelper.IsEnabled();
+        menu.Items.Add(_trayStartWinItem);
+
+        _trayMinimalNotchItem = MakeItem("Minimal notch", (_, _) => Dispatcher.Invoke(() =>
+        {
+            _islandWindow?.ToggleMinimalNotch();
+            SyncTrayCheckmarks();
+        }));
+        _trayMinimalNotchItem.Checked = _islandWindow?.IsMinimalNotch ?? IslandSettingsStore.Load().MinimalNotch;
+        menu.Items.Add(_trayMinimalNotchItem);
+
+        _trayStickNotchItem = MakeItem("Stick Notch", (_, _) => Dispatcher.Invoke(() =>
+        {
+            _islandWindow?.ToggleStickNotch();
+            SyncTrayCheckmarks();
+        }));
+        _trayStickNotchItem.Checked = _islandWindow?.IsStickNotch ?? (IslandSettingsStore.Load().EdgeMode == "stick");
+        menu.Items.Add(_trayStickNotchItem);
+
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Quit BetiMusic", null, (_, _) => Dispatcher.Invoke(QuitApp));
+        menu.Items.Add(MakeItem("Quit", (_, _) => Dispatcher.Invoke(QuitApp)));
 
         _trayIcon = new Forms.NotifyIcon
         {
@@ -110,6 +178,22 @@ public partial class App : System.Windows.Application
             ContextMenuStrip = menu
         };
         _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(ShowMainWindow);
+    }
+
+    private void SyncTrayCheckmarks()
+    {
+        if (_trayStartWinItem != null)
+        {
+            _trayStartWinItem.Checked = WindowsStartupHelper.IsEnabled();
+        }
+        if (_trayMinimalNotchItem != null && _islandWindow != null)
+        {
+            _trayMinimalNotchItem.Checked = _islandWindow.IsMinimalNotch;
+        }
+        if (_trayStickNotchItem != null && _islandWindow != null)
+        {
+            _trayStickNotchItem.Checked = _islandWindow.IsStickNotch;
+        }
     }
 
     public void ShowMainWindow()

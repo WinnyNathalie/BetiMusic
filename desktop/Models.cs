@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Microsoft.Win32;
 
 namespace BetiMusicDesktop;
 
@@ -133,6 +134,96 @@ public sealed class LyricsPref
     public double OffsetSec { get; set; }
     public long? CandidateId { get; set; }
     public string? Query { get; set; }
+}
+
+public sealed class IslandSettings
+{
+    public string EdgeMode { get; set; } = "autohide"; // "autohide" | "stick"
+    public bool StuckTop { get; set; }
+    public bool MinimalNotch { get; set; }
+}
+
+public static class WindowsStartupHelper
+{
+    private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string AppValueName = "BetiMusic";
+
+    public static bool IsEnabled()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
+            var val = key?.GetValue(AppValueName) as string;
+            return !string.IsNullOrWhiteSpace(val);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool SetEnabled(bool enable)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true)
+                ?? Registry.CurrentUser.CreateSubKey(RunKeyPath);
+            if (key == null) return false;
+
+            if (enable)
+            {
+                string? exePath = Environment.ProcessPath;
+                if (string.IsNullOrWhiteSpace(exePath)) return false;
+                key.SetValue(AppValueName, $"\"{exePath}\" --minimized");
+            }
+            else
+            {
+                key.DeleteValue(AppValueName, throwOnMissingValue: false);
+            }
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+}
+
+public static class IslandSettingsStore
+{
+    private static readonly string FilePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "BetiMusic",
+        "island-settings.json"
+    );
+
+    public static IslandSettings Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var s = JsonSerializer.Deserialize<IslandSettings>(File.ReadAllText(FilePath));
+                if (s != null)
+                {
+                    if (s.EdgeMode != "stick" && s.EdgeMode != "autohide") s.EdgeMode = "autohide";
+                    return s;
+                }
+            }
+        }
+        catch { }
+        return new IslandSettings();
+    }
+
+    public static void Save(IslandSettings settings)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(settings));
+        }
+        catch { }
+    }
 }
 
 public static class LyricsHelper
