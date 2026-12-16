@@ -8,6 +8,11 @@ const VALID_THEMES: JacketThemeKey[] = [
   "dune",
   "clay",
   "harbor",
+  "sage",
+  "rose",
+  "terracotta",
+  "lavender",
+  "amber",
 ];
 
 export interface CloudLibraryPayload {

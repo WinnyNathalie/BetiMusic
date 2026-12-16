@@ -143,6 +143,49 @@ public sealed class IslandSettings
     public bool MinimalNotch { get; set; }
 }
 
+public sealed class ChecklistItem
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Text { get; set; } = "";
+    public bool Done { get; set; }
+}
+
+public static class ChecklistStore
+{
+    private static readonly string FilePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "BetiMusic",
+        "checklist.json"
+    );
+
+    public static List<ChecklistItem> Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var list = JsonSerializer.Deserialize<List<ChecklistItem>>(File.ReadAllText(FilePath));
+                if (list != null)
+                {
+                    return list.Where(i => i != null && !string.IsNullOrWhiteSpace(i.Text)).ToList();
+                }
+            }
+        }
+        catch { }
+        return new List<ChecklistItem>();
+    }
+
+    public static void Save(List<ChecklistItem> items)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(items));
+        }
+        catch { }
+    }
+}
+
 public static class WindowsStartupHelper
 {
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";

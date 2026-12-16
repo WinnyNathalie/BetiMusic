@@ -100,6 +100,105 @@
   --focus-ring: #D8CBB2;
 }
 
+[data-theme="matcha"] {
+  --bg-backdrop: #0E1712;
+  --bg-glow-1: rgba(102, 146, 114, 0.26);
+  --bg-glow-2: rgba(207, 221, 194, 0.10);
+  --bg-glow-3: rgba(74, 114, 92, 0.16);
+  --grain-opacity: 0.085;
+  --contour-opacity: 0.08;
+
+  --sidebar-bg: rgba(17, 27, 21, 0.82);
+  --header-bg: rgba(17, 27, 21, 0.58);
+  --mobile-bar-bg: rgba(14, 23, 18, 0.94);
+  --hairline: rgba(180, 204, 178, 0.17);
+  --surface-subtle: rgba(28, 43, 34, 0.72);
+  --surface-hover: rgba(41, 62, 49, 0.86);
+  --row-active-bg: rgba(33, 52, 41, 0.94);
+  --row-active-border: rgba(175, 204, 169, 0.34);
+
+  --text-primary: #F1F3EC;
+  --text-secondary: #B1C4B2;
+  --nav-active-bg: #CFDDC2;
+  --nav-active-text: #0E1712;
+
+  --island-bg: rgba(11, 19, 14, 0.94);
+  --island-border: rgba(180, 204, 178, 0.30);
+  --island-text: #F1F3EC;
+  --island-muted: #AFC2B0;
+  --island-accent: #CFDDC2;
+  --island-accent-ink: #0E1712;
+
+  --modal-bg: rgba(19, 31, 24, 0.94);
+  --focus-ring: #CFDDC2;
+}
+
+[data-theme="rose"] {
+  --bg-backdrop: #170F14;
+  --bg-glow-1: rgba(154, 96, 122, 0.28);
+  --bg-glow-2: rgba(229, 196, 206, 0.10);
+  --bg-glow-3: rgba(108, 72, 98, 0.18);
+  --grain-opacity: 0.085;
+  --contour-opacity: 0.08;
+
+  --sidebar-bg: rgba(29, 19, 25, 0.82);
+  --header-bg: rgba(29, 19, 25, 0.58);
+  --mobile-bar-bg: rgba(23, 15, 20, 0.94);
+  --hairline: rgba(229, 196, 206, 0.17);
+  --surface-subtle: rgba(46, 30, 39, 0.72);
+  --surface-hover: rgba(66, 43, 56, 0.86);
+  --row-active-bg: rgba(54, 34, 46, 0.94);
+  --row-active-border: rgba(229, 196, 206, 0.34);
+
+  --text-primary: #F6EEF1;
+  --text-secondary: #CCB2BC;
+  --nav-active-bg: #E5C4CE;
+  --nav-active-text: #170F14;
+
+  --island-bg: rgba(19, 12, 16, 0.94);
+  --island-border: rgba(229, 196, 206, 0.30);
+  --island-text: #F6EEF1;
+  --island-muted: #C9AFB9;
+  --island-accent: #E5C4CE;
+  --island-accent-ink: #170F14;
+
+  --modal-bg: rgba(31, 20, 27, 0.94);
+  --focus-ring: #E5C4CE;
+}
+
+[data-theme="nord"] {
+  --bg-backdrop: #0D161D;
+  --bg-glow-1: rgba(84, 146, 168, 0.30);
+  --bg-glow-2: rgba(166, 209, 220, 0.11);
+  --bg-glow-3: rgba(56, 102, 122, 0.18);
+  --grain-opacity: 0.085;
+  --contour-opacity: 0.08;
+
+  --sidebar-bg: rgba(16, 27, 36, 0.82);
+  --header-bg: rgba(16, 27, 36, 0.58);
+  --mobile-bar-bg: rgba(13, 22, 29, 0.94);
+  --hairline: rgba(166, 209, 220, 0.17);
+  --surface-subtle: rgba(26, 43, 55, 0.72);
+  --surface-hover: rgba(39, 63, 80, 0.86);
+  --row-active-bg: rgba(30, 51, 65, 0.94);
+  --row-active-border: rgba(166, 209, 220, 0.34);
+
+  --text-primary: #EEF4F7;
+  --text-secondary: #A6C2CE;
+  --nav-active-bg: #A6D1DC;
+  --nav-active-text: #0D161D;
+
+  --island-bg: rgba(10, 18, 24, 0.94);
+  --island-border: rgba(166, 209, 220, 0.30);
+  --island-text: #EEF4F7;
+  --island-muted: #A4BFC9;
+  --island-accent: #A6D1DC;
+  --island-accent-ink: #0D161D;
+
+  --modal-bg: rgba(18, 30, 40, 0.94);
+  --focus-ring: #A6D1DC;
+}
+
 [data-theme="linen"] {
   --bg-backdrop: #E2DDD4;
   --bg-glow-1: rgba(111, 159, 200, 0.22);
@@ -131,6 +230,39 @@
 
   --modal-bg: rgba(246, 243, 238, 0.92);
   --focus-ring: #16263A;
+}
+
+[data-theme="cream"] {
+  --bg-backdrop: #EFE8DC;
+  --bg-glow-1: rgba(188, 149, 112, 0.22);
+  --bg-glow-2: rgba(232, 214, 188, 0.55);
+  --bg-glow-3: transparent;
+  --grain-opacity: 0.06;
+  --contour-opacity: 0.06;
+
+  --sidebar-bg: rgba(249, 245, 238, 0.84);
+  --header-bg: rgba(249, 245, 238, 0.72);
+  --mobile-bar-bg: rgba(249, 245, 238, 0.95);
+  --hairline: rgba(74, 54, 40, 0.14);
+  --surface-subtle: rgba(249, 245, 238, 0.86);
+  --surface-hover: rgba(226, 212, 193, 0.72);
+  --row-active-bg: rgba(255, 253, 249, 0.96);
+  --row-active-border: rgba(112, 82, 60, 0.28);
+
+  --text-primary: #2B1F17;
+  --text-secondary: #624D3F;
+  --nav-active-bg: #4A3628;
+  --nav-active-text: #FAF6F0;
+
+  --island-bg: rgba(25, 19, 15, 0.94);
+  --island-border: rgba(216, 196, 170, 0.30);
+  --island-text: #FAF6F0;
+  --island-muted: #CBBBA9;
+  --island-accent: #E2CBB0;
+  --island-accent-ink: #1C140F;
+
+  --modal-bg: rgba(250, 246, 240, 0.94);
+  --focus-ring: #4A3628;
 }
 
 @layer base {
@@ -220,6 +352,17 @@
 
 .subtle-btn:hover:not(:disabled) {
   background-color: var(--surface-hover);
+}
+
+.clean-select {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  background-image: none !important;
+}
+
+.clean-select::-ms-expand {
+  display: none;
 }
 
 /* ==================== VINYL RECORD JACKETS ==================== */

@@ -170,6 +170,33 @@
             </Setter>
         </Style>
 
+        <!-- Tactile Mini Checklist Delete Icon Button -->
+        <Style x:Key="CheckDeleteBtn" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#5C6E82"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Width" Value="20"/>
+            <Setter Property="Height" Value="20"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#26FFFFFF"/>
+                                <Setter Property="Foreground" Value="#F29EA7"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Clean Apple/NAI-style thin white progress bar slider -->
         <Style x:Key="SleekSlider" TargetType="Slider">
             <Setter Property="VerticalAlignment" Value="Center"/>
@@ -457,7 +484,81 @@
                             </Grid>
                         </Grid>
 
-                        <!-- PAGE 1: SOUND, AMBIENT & PLAYBACK MODES -->
+                        <!-- PAGE 1: AESTHETIC MINI CHECKLIST (TODAY'S TASKS) -->
+                        <Grid x:Name="PageChecklist" Visibility="Collapsed" Margin="4,0">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+
+                            <!-- Header: Today + Progress Pill + Clear Done -->
+                            <DockPanel Grid.Row="0" Margin="2,0,2,5">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="Today" Foreground="{StaticResource TextWhite}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center"/>
+                                    <Border x:Name="CheckCountPill" Background="#22D8CBB2" BorderBrush="#40D8CBB2" BorderThickness="1" CornerRadius="8" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="CheckCountText" Text="0 / 0" Foreground="{StaticResource SandAccent}" FontSize="10" FontWeight="Bold"/>
+                                    </Border>
+                                </StackPanel>
+                                <Button x:Name="CheckClearDoneBtn" DockPanel.Dock="Right" HorizontalAlignment="Right"
+                                        Style="{StaticResource PillBtn}" Height="20" FontSize="9.5" Padding="7,0"
+                                        Content="Clear done" Visibility="Collapsed" Click="OnChecklistClearDoneClick"/>
+                            </DockPanel>
+
+                            <!-- Thin Gradient Completion Bar -->
+                            <Border Grid.Row="1" Height="3" CornerRadius="1.5" Background="#1CFFFFFF" Margin="2,0,2,7" ClipToBounds="True">
+                                <Border x:Name="CheckProgressFill" HorizontalAlignment="Left" Width="0" CornerRadius="1.5">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                            <GradientStop Color="#6F9FC8" Offset="0"/>
+                                            <GradientStop Color="#D8CBB2" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                </Border>
+                            </Border>
+
+                            <!-- Quick-Add Glass Input Row -->
+                            <Grid Grid.Row="2" Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Background="#16FFFFFF" BorderBrush="#26FFFFFF" BorderThickness="1" CornerRadius="9" Height="27">
+                                    <Grid>
+                                        <TextBlock x:Name="CheckPlaceholder" Text="Add a quick task..." Foreground="#6D8096" FontSize="11"
+                                                   VerticalAlignment="Center" Margin="9,0,8,0" IsHitTestVisible="False"/>
+                                        <TextBox x:Name="CheckInputBox" Background="Transparent" BorderThickness="0" Foreground="#F4F1EC"
+                                                 CaretBrush="#D8CBB2" FontSize="11" VerticalContentAlignment="Center" Padding="8,0"
+                                                 PreviewMouseLeftButtonDown="OnChecklistInputFocus"
+                                                 TextChanged="OnChecklistInputTextChanged"
+                                                 KeyDown="OnChecklistInputKeyDown"/>
+                                    </Grid>
+                                </Border>
+                                <Button Grid.Column="1" Width="27" Height="27" Margin="5,0,0,0" Cursor="Hand" ToolTip="Add task" Click="OnChecklistAddClick">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="AddBd" Background="#D8CBB2" CornerRadius="9">
+                                                <TextBlock Text="+" Foreground="#09111C" FontSize="15" FontWeight="Bold"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-2,0,0"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="AddBd" Property="Background" Value="#EAE0CC"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                            </Grid>
+
+                            <!-- Scrollable Task List -->
+                            <ScrollViewer Grid.Row="3" MaxHeight="86" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0">
+                                <StackPanel x:Name="ChecklistStack"/>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <!-- PAGE 2: SOUND, AMBIENT & PLAYBACK MODES -->
                         <Grid x:Name="PageSound" Visibility="Collapsed" Margin="4,2">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
@@ -573,12 +674,13 @@
                         </Grid>
                         </Grid>
 
-                        <!-- BOTTOM PAGE DOT INDICATORS (— • • • like Image 1!) -->
+                        <!-- BOTTOM PAGE DOT INDICATORS (— • • • •) -->
                         <StackPanel x:Name="PageDotsPanel" Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,5,0,0">
                             <Border x:Name="Dot0" Width="16" Height="4" CornerRadius="2" Background="#FFFFFF" Margin="2.5,0" Cursor="Hand" Tag="no-drag" MouseLeftButtonUp="OnDot0Click"/>
                             <Border x:Name="Dot1" Width="4" Height="4" CornerRadius="2" Background="#50FFFFFF" Margin="2.5,0" Cursor="Hand" Tag="no-drag" MouseLeftButtonUp="OnDot1Click"/>
                             <Border x:Name="Dot2" Width="4" Height="4" CornerRadius="2" Background="#50FFFFFF" Margin="2.5,0" Cursor="Hand" Tag="no-drag" MouseLeftButtonUp="OnDot2Click"/>
                             <Border x:Name="Dot3" Width="4" Height="4" CornerRadius="2" Background="#50FFFFFF" Margin="2.5,0" Cursor="Hand" Tag="no-drag" MouseLeftButtonUp="OnDot3Click"/>
+                            <Border x:Name="Dot4" Width="4" Height="4" CornerRadius="2" Background="#50FFFFFF" Margin="2.5,0" Cursor="Hand" Tag="no-drag" MouseLeftButtonUp="OnDot4Click"/>
                         </StackPanel>
                     </Grid>
 

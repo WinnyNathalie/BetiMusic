@@ -7,6 +7,7 @@ import { DownloadIcon, LockIcon, SyncIcon } from "./Icons";
 interface SettingsModalProps {
   open: boolean;
   theme: PageThemeKey;
+  cleanTitles: boolean;
   loadingTracks: boolean;
   cloudSyncEnabled: boolean;
   cloudSyncError?: string;
@@ -16,6 +17,7 @@ interface SettingsModalProps {
   savingOfflineBatch?: boolean;
   onClose: () => void;
   onSelectTheme: (theme: PageThemeKey) => void;
+  onToggleCleanTitles: () => void;
   onSync: () => void;
   onSaveFavoritesOffline?: () => void;
   onClearOffline?: () => void;
@@ -25,6 +27,7 @@ interface SettingsModalProps {
 export function SettingsModal({
   open,
   theme,
+  cleanTitles,
   loadingTracks,
   cloudSyncEnabled,
   cloudSyncError,
@@ -34,6 +37,7 @@ export function SettingsModal({
   savingOfflineBatch = false,
   onClose,
   onSelectTheme,
+  onToggleCleanTitles,
   onSync,
   onSaveFavoritesOffline,
   onClearOffline,
@@ -50,6 +54,8 @@ export function SettingsModal({
 
   if (!open) return null;
 
+  const isLightTheme = theme === "linen" || theme === "cream";
+
   return (
     <div
       role="dialog"
@@ -57,7 +63,7 @@ export function SettingsModal({
       aria-labelledby="settings-modal-title"
       className="fixed inset-0 z-50 bg-[#050A12]/65 backdrop-blur-sm flex items-center justify-center p-4"
     >
-      <div className="modal-glass rounded-3xl p-6 w-full max-w-sm space-y-5">
+      <div className="modal-glass rounded-3xl p-6 w-full max-w-md max-h-[88dvh] overflow-y-auto shelf-scroll space-y-5">
         <div className="flex items-center justify-between pb-3 border-b border-[var(--hairline)]">
           <h2
             id="settings-modal-title"
@@ -102,11 +108,13 @@ export function SettingsModal({
                         }
                       : undefined
                   }
-                  className="min-h-[48px] px-3 py-2 rounded-xl subtle-btn flex items-center gap-2.5 text-left transition-colors"
+                  className="min-h-[44px] px-3 py-2 rounded-xl subtle-btn flex items-center gap-2.5 text-left transition-colors"
                 >
                   <span
-                    className="w-5 h-5 rounded-full shrink-0 border border-white/30 shadow-sm"
-                    style={{ backgroundColor: opt.swatch }}
+                    className="w-5 h-5 rounded-full shrink-0 border border-white/30 shadow-sm relative overflow-hidden"
+                    style={{
+                      background: `linear-gradient(135deg, ${opt.swatch} 55%, ${opt.accentSwatch} 55%)`,
+                    }}
                     aria-hidden="true"
                   />
                   <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
@@ -118,6 +126,48 @@ export function SettingsModal({
           </div>
         </div>
 
+        {/* Display Preferences: Clean Track Titles */}
+        <div className="pt-3 border-t border-[var(--hairline)]">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={cleanTitles}
+            onClick={onToggleCleanTitles}
+            className="w-full min-h-[48px] px-3.5 py-2 rounded-xl subtle-btn flex items-center justify-between gap-3 text-left"
+          >
+            <div className="min-w-0">
+              <span className="block text-xs font-semibold text-[var(--text-primary)]">
+                Clean Track Titles
+              </span>
+              <span className="block text-[11px] text-[var(--text-secondary)] truncate">
+                Hide tags like (Official Video) or (Lyric Video)
+              </span>
+            </div>
+            <span
+              style={
+                cleanTitles
+                  ? { backgroundColor: "var(--nav-active-bg)" }
+                  : undefined
+              }
+              className={`w-10 h-6 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+                cleanTitles ? "justify-end" : "justify-start bg-black/25"
+              }`}
+              aria-hidden="true"
+            >
+              <span
+                style={
+                  cleanTitles
+                    ? { backgroundColor: "var(--nav-active-text)" }
+                    : undefined
+                }
+                className={`w-5 h-5 rounded-full shadow-sm transition-transform ${
+                  cleanTitles ? "" : "bg-white/80"
+                }`}
+              />
+            </span>
+          </button>
+        </div>
+
         {/* Google Drive Sync */}
         <div className="pt-3 border-t border-[var(--hairline)] space-y-2">
           <div className="flex items-center justify-between">
@@ -127,7 +177,7 @@ export function SettingsModal({
             <span
               className={`text-[11px] font-semibold ${
                 cloudSyncError
-                  ? theme === "linen"
+                  ? isLightTheme
                     ? "text-[#9B2C38]"
                     : "text-[#F29EA7]"
                   : "text-[#6F9FC8]"
@@ -143,7 +193,7 @@ export function SettingsModal({
           {cloudSyncError && (
             <p
               className={`text-[11px] leading-snug ${
-                theme === "linen" ? "text-[#9B2C38]" : "text-[#F29EA7]"
+                isLightTheme ? "text-[#9B2C38]" : "text-[#F29EA7]"
               }`}
               role="status"
             >

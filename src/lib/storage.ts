@@ -1,7 +1,9 @@
 import type {
   BackupPayload,
   CustomPlaylist,
+  EqPresetKey,
   JacketThemeKey,
+  ListeningStats,
   PageThemeKey,
   TrackSortKey,
 } from "@/types/music";
@@ -18,6 +20,11 @@ const KEY_AMBIENT_VOLUME = "tide_ambient_vol_v1";
 const KEY_OFFLINE_TRACKS = "tide_offline_tracks_v1";
 const KEY_LYRICS_OFFSETS = "tide_lyrics_offsets_v1";
 const KEY_LYRICS_PREFS = "tide_lyrics_prefs_v1";
+const KEY_CLEAN_TITLES = "tide_clean_titles_v1";
+const KEY_EQ_PRESET = "tide_eq_preset_v1";
+const KEY_CROSSFADE_SEC = "tide_crossfade_sec_v1";
+const KEY_PLAYBACK_RATE = "tide_playback_rate_v1";
+const KEY_LISTENING_STATS = "tide_listening_stats_v1";
 
 const DEFAULT_PLAYLISTS: CustomPlaylist[] = [
   {
@@ -88,7 +95,11 @@ const VALID_PAGE_THEMES: PageThemeKey[] = [
   "midnight",
   "abyss",
   "espresso",
+  "matcha",
+  "rose",
+  "nord",
   "linen",
+  "cream",
 ];
 
 export function loadTheme(): PageThemeKey {
@@ -155,7 +166,86 @@ export function saveShelfCollapsed(collapsed: boolean): void {
   localStorage.setItem(KEY_SHELF_COLLAPSED, collapsed ? "1" : "0");
 }
 
-const VALID_SORT_KEYS: TrackSortKey[] = ["recent", "title", "artist"];
+export function loadCleanTitles(): boolean {
+  if (typeof window === "undefined") return true;
+  const val = localStorage.getItem(KEY_CLEAN_TITLES);
+  return val === null ? true : val === "1";
+}
+
+export function saveCleanTitles(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(KEY_CLEAN_TITLES, enabled ? "1" : "0");
+}
+
+const VALID_EQ_PRESETS: EqPresetKey[] = ["normal", "bass", "vocal", "latenight"];
+
+export function loadEqPreset(): EqPresetKey {
+  if (typeof window === "undefined") return "normal";
+  const val = localStorage.getItem(KEY_EQ_PRESET);
+  return val && VALID_EQ_PRESETS.includes(val as EqPresetKey)
+    ? (val as EqPresetKey)
+    : "normal";
+}
+
+export function saveEqPreset(preset: EqPresetKey): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(KEY_EQ_PRESET, preset);
+}
+
+export function loadCrossfadeSec(): number {
+  if (typeof window === "undefined") return 2;
+  const val = Number(localStorage.getItem(KEY_CROSSFADE_SEC));
+  return val === 0 || val === 2 || val === 4 ? val : 2;
+}
+
+export function saveCrossfadeSec(sec: number): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(KEY_CROSSFADE_SEC, String(sec));
+}
+
+export function loadPlaybackRate(): number {
+  if (typeof window === "undefined") return 1;
+  const val = Number(localStorage.getItem(KEY_PLAYBACK_RATE));
+  return Number.isFinite(val) && val >= 0.75 && val <= 1.5 ? val : 1;
+}
+
+export function savePlaybackRate(rate: number): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(KEY_PLAYBACK_RATE, String(rate));
+}
+
+export function loadListeningStats(): ListeningStats {
+  if (typeof window === "undefined") {
+    return { playCounts: {}, recentIds: [], totalListenSec: 0 };
+  }
+  try {
+    const raw = localStorage.getItem(KEY_LISTENING_STATS);
+    if (!raw) return { playCounts: {}, recentIds: [], totalListenSec: 0 };
+    const parsed = JSON.parse(raw) as Partial<ListeningStats>;
+    return {
+      playCounts:
+        parsed.playCounts && typeof parsed.playCounts === "object"
+          ? parsed.playCounts
+          : {},
+      recentIds: Array.isArray(parsed.recentIds)
+        ? parsed.recentIds.filter((x): x is string => typeof x === "string").slice(0, 40)
+        : [],
+      totalListenSec:
+        typeof parsed.totalListenSec === "number" && Number.isFinite(parsed.totalListenSec)
+          ? Math.max(0, parsed.totalListenSec)
+          : 0,
+    };
+  } catch {
+    return { playCounts: {}, recentIds: [], totalListenSec: 0 };
+  }
+}
+
+export function saveListeningStats(stats: ListeningStats): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(KEY_LISTENING_STATS, JSON.stringify(stats));
+}
+
+const VALID_SORT_KEYS: TrackSortKey[] = ["custom", "recent", "title", "artist"];
 
 export function loadSortMode(): TrackSortKey {
   if (typeof window === "undefined") return "recent";
@@ -359,6 +449,11 @@ const VALID_THEMES: JacketThemeKey[] = [
   "dune",
   "clay",
   "harbor",
+  "sage",
+  "rose",
+  "terracotta",
+  "lavender",
+  "amber",
 ];
 
 export function parseBackupJson(raw: string): {

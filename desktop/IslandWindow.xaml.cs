@@ -22,14 +22,15 @@ public partial class IslandWindow : Window
 {
     private enum ViewMode { Compact, Expanded, Docked }
 
-    private const int TotalPages = 4;
+    private const int TotalPages = 5;
 
     private readonly Action<string, object?> _sendCommand;
     private readonly Func<string, Task<LyricsResponse>> _fetchLyricsAsync;
     private readonly DispatcherTimer _clockTimer;
 
     private ViewMode _mode = ViewMode.Compact;
-    private int _pageIdx; // 0=Player, 1=Sound/Ambient, 2=Queue, 3=Sleep/Tools
+    private int _pageIdx; // 0=Player, 1=Checklist, 2=Sound/Ambient, 3=Queue, 4=Sleep/Tools
+    private List<ChecklistItem> _checklist = new();
     private bool _lyricsMode; // Default OFF (optional!)
     private bool _compactHovered;
     private bool _lyricsHovered;
@@ -137,6 +138,7 @@ public partial class IslandWindow : Window
         _sendCommand = sendCommand;
         _fetchLyricsAsync = fetchLyricsAsync;
         _settings = IslandSettingsStore.Load();
+        _checklist = ChecklistStore.Load();
         _stuckTop = _settings.EdgeMode == "stick" && _settings.StuckTop;
         _suppressSliderEvents = true;
         InitializeComponent();
@@ -289,14 +291,16 @@ public partial class IslandWindow : Window
         ClockText.Visibility = isSplitLyrics ? Visibility.Collapsed : Visibility.Visible;
 
         PagePlayer.Visibility = _pageIdx == 0 ? Visibility.Visible : Visibility.Collapsed;
-        PageSound.Visibility = _pageIdx == 1 ? Visibility.Visible : Visibility.Collapsed;
-        PageQueue.Visibility = _pageIdx == 2 ? Visibility.Visible : Visibility.Collapsed;
-        PageTools.Visibility = _pageIdx == 3 ? Visibility.Visible : Visibility.Collapsed;
+        PageChecklist.Visibility = _pageIdx == 1 ? Visibility.Visible : Visibility.Collapsed;
+        PageSound.Visibility = _pageIdx == 2 ? Visibility.Visible : Visibility.Collapsed;
+        PageQueue.Visibility = _pageIdx == 3 ? Visibility.Visible : Visibility.Collapsed;
+        PageTools.Visibility = _pageIdx == 4 ? Visibility.Visible : Visibility.Collapsed;
 
         UpdateDots();
 
+        bool isChecklistExpanded = isExpanded && _pageIdx == 1;
         double targetW = isDockedTop ? 96 : isDocked ? 22 : isMinimalCompact ? 248 : isCompact ? 408 : isSplitLyrics ? 604 : 464;
-        double targetH = isDockedTop ? 20 : isDocked ? 86 : isMinimalCompact ? (isTopNotch ? 36 : 44) : isCompact ? (isTopNotch ? 54 : 62) : (isTopNotch ? 160 : 168);
+        double targetH = isDockedTop ? 20 : isDocked ? 86 : isMinimalCompact ? (isTopNotch ? 36 : 44) : isCompact ? (isTopNotch ? 54 : 62) : isChecklistExpanded ? (isTopNotch ? 194 : 202) : (isTopNotch ? 160 : 168);
 
         var (wa, _, _) = GetCurrentWorkArea();
         double nextLeft = Left;
@@ -351,7 +355,8 @@ public partial class IslandWindow : Window
             AnimateShellMorph();
         }
 
-        if (_pageIdx == 2 && isExpanded) RenderQueue();
+        if (_pageIdx == 1 && isExpanded) RenderChecklist();
+        if (_pageIdx == 3 && isExpanded) RenderQueue();
         if (_lyricsMode) _ = EnsureLyricsLoadedAsync();
     }
 
@@ -446,7 +451,7 @@ public partial class IslandWindow : Window
 
     private void UpdateDots()
     {
-        var dots = new[] { Dot0, Dot1, Dot2, Dot3 };
+        var dots = new[] { Dot0, Dot1, Dot2, Dot3, Dot4 };
         for (int i = 0; i < dots.Length; i++)
         {
             bool active = i == _pageIdx;
@@ -592,7 +597,7 @@ public partial class IslandWindow : Window
         StyleSandPill(EdgeAutoHideBtn, _settings.EdgeMode == "autohide");
         StyleSandPill(EdgeStickBtn, _settings.EdgeMode == "stick");
 
-        if (_pageIdx == 2 && _mode == ViewMode.Expanded) RenderQueue();
+        if (_pageIdx == 3 && _mode == ViewMode.Expanded) RenderQueue();
 
         if (_lyricsMode)
         {
@@ -1088,6 +1093,201 @@ public partial class IslandWindow : Window
         UpdateCompactBarVisual();
     }
 
+    // ==================== AESTHETIC MINI CHECKLIST ====================
+    private void RenderChecklist()
+    {
+        int total = _checklist.Count;
+        int done = _checklist.Count(i => i.Done);
+
+        double targetFill = 0;
+        if (total == 0)
+        {
+            CheckCountText.Text = "0 tasks";
+            CheckCountText.Foreground = BrushMuted;
+        }
+        else if (done == total)
+        {
+            CheckCountText.Text = $"All done ({done}/{total})";
+            CheckCountText.Foreground = BrushCoastal;
+            targetFill = 376;
+        }
+        else
+        {
+            CheckCountText.Text = $"{done} / {total}";
+            CheckCountText.Foreground = BrushSand;
+            targetFill = Math.Round(376.0 * done / total);
+        }
+
+        CheckProgressFill.BeginAnimation(
+            WidthProperty,
+            new DoubleAnimation(targetFill, TimeSpan.FromMilliseconds(220))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            }
+        );
+
+        CheckClearDoneBtn.Visibility = done > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ChecklistStack.Children.Clear();
+
+        if (total == 0)
+        {
+            ChecklistStack.Children.Add(new TextBlock
+            {
+                Text = "Nothing on your list yet. Add a quick goal above.",
+                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x6C, 0x80, 0x96)),
+                FontSize = 11,
+                FontStyle = FontStyles.Italic,
+                Margin = new Thickness(4, 14, 4, 0),
+                TextAlignment = TextAlignment.Center
+            });
+            return;
+        }
+
+        var delStyle = TryFindResource("CheckDeleteBtn") as Style;
+        var rowBg = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF));
+        var rowBgDone = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x09, 0xFF, 0xFF, 0xFF));
+        var ringBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x7A, 0x94, 0xAE));
+        var doneTextBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x6B, 0x7E, 0x93));
+
+        foreach (var item in _checklist)
+        {
+            var captured = item;
+
+            var card = new Border
+            {
+                Background = captured.Done ? rowBgDone : rowBg,
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(8, 5, 5, 5),
+                Margin = new Thickness(0, 0, 0, 4),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Tag = "no-drag"
+            };
+
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            // Custom tactile circular checkbox
+            var circle = new Border
+            {
+                Width = 15,
+                Height = 15,
+                CornerRadius = new CornerRadius(7.5),
+                BorderThickness = new Thickness(captured.Done ? 0 : 1.4),
+                BorderBrush = ringBrush,
+                Background = captured.Done ? BrushSand : System.Windows.Media.Brushes.Transparent,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            if (captured.Done)
+            {
+                circle.Child = new TextBlock
+                {
+                    Text = "✓",
+                    Foreground = BrushSandInk,
+                    FontSize = 10,
+                    FontWeight = FontWeights.ExtraBold,
+                    HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, -1, 0, 0)
+                };
+            }
+            Grid.SetColumn(circle, 0);
+            grid.Children.Add(circle);
+
+            var label = new TextBlock
+            {
+                Text = captured.Text,
+                Foreground = captured.Done ? doneTextBrush : BrushWhite,
+                FontSize = 11.5,
+                FontWeight = captured.Done ? FontWeights.Normal : FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = captured.Text
+            };
+            if (captured.Done)
+            {
+                label.TextDecorations = TextDecorations.Strikethrough;
+            }
+            Grid.SetColumn(label, 1);
+            grid.Children.Add(label);
+
+            var delBtn = new System.Windows.Controls.Button
+            {
+                Style = delStyle,
+                Content = "×",
+                ToolTip = "Remove task",
+                Margin = new Thickness(4, 0, 0, 0)
+            };
+            delBtn.Click += (_, args) =>
+            {
+                args.Handled = true;
+                _checklist.RemoveAll(x => x.Id == captured.Id);
+                ChecklistStore.Save(_checklist);
+                RenderChecklist();
+            };
+            Grid.SetColumn(delBtn, 2);
+            grid.Children.Add(delBtn);
+
+            card.Child = grid;
+            card.MouseLeftButtonUp += (_, args) =>
+            {
+                if (_didDrag) return;
+                captured.Done = !captured.Done;
+                ChecklistStore.Save(_checklist);
+                RenderChecklist();
+                args.Handled = true;
+            };
+
+            ChecklistStack.Children.Add(card);
+        }
+    }
+
+    private void AddChecklistTaskFromInput()
+    {
+        string text = CheckInputBox.Text.Trim();
+        if (string.IsNullOrEmpty(text)) return;
+        _checklist.Insert(0, new ChecklistItem { Text = text, Done = false });
+        ChecklistStore.Save(_checklist);
+        CheckInputBox.Text = "";
+        RenderChecklist();
+    }
+
+    private void OnChecklistInputFocus(object sender, MouseButtonEventArgs e)
+    {
+        Activate();
+    }
+
+    private void OnChecklistInputTextChanged(object sender, TextChangedEventArgs e)
+    {
+        CheckPlaceholder.Visibility = string.IsNullOrEmpty(CheckInputBox.Text)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void OnChecklistInputKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            AddChecklistTaskFromInput();
+            e.Handled = true;
+        }
+    }
+
+    private void OnChecklistAddClick(object sender, RoutedEventArgs e)
+    {
+        AddChecklistTaskFromInput();
+        CheckInputBox.Focus();
+    }
+
+    private void OnChecklistClearDoneClick(object sender, RoutedEventArgs e)
+    {
+        _checklist.RemoveAll(x => x.Done);
+        ChecklistStore.Save(_checklist);
+        RenderChecklist();
+    }
+
     // ==================== QUEUE PAGE ====================
     private void RenderQueue()
     {
@@ -1223,6 +1423,7 @@ public partial class IslandWindow : Window
     private void OnDot1Click(object sender, MouseButtonEventArgs e) { if (_didDrag) return; SwitchToDot(1); e.Handled = true; }
     private void OnDot2Click(object sender, MouseButtonEventArgs e) { if (_didDrag) return; SwitchToDot(2); e.Handled = true; }
     private void OnDot3Click(object sender, MouseButtonEventArgs e) { if (_didDrag) return; SwitchToDot(3); e.Handled = true; }
+    private void OnDot4Click(object sender, MouseButtonEventArgs e) { if (_didDrag) return; SwitchToDot(4); e.Handled = true; }
 
     private void OnToggleLyricsModeClick(object sender, RoutedEventArgs e)
     {

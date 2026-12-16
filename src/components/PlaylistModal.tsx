@@ -164,9 +164,14 @@ export function PlaylistEditorModal({
           </div>
 
           <div>
-            <span className="block text-xs font-semibold text-[var(--text-secondary)] mb-2">
-              Jacket Color
-            </span>
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                Jacket Color
+              </span>
+              <span className="text-[11px] font-semibold text-[var(--text-primary)]">
+                {JACKET_THEMES[theme]?.label}
+              </span>
+            </div>
             <div className="grid grid-cols-5 gap-2">
               {(Object.keys(JACKET_THEMES) as JacketThemeKey[]).map((key) => {
                 const spec = JACKET_THEMES[key];
@@ -177,12 +182,13 @@ export function PlaylistEditorModal({
                     type="button"
                     onClick={() => setTheme(key)}
                     aria-label={spec.label}
+                    title={spec.label}
                     aria-pressed={selected}
                     style={{ background: spec.bg }}
-                    className={`min-h-[44px] rounded-xl border-2 transition-transform ${
+                    className={`min-h-[40px] rounded-xl border-2 transition-transform ${
                       selected
-                        ? "border-[#F2EFE9] scale-105"
-                        : "border-transparent opacity-80 hover:opacity-100"
+                        ? "border-[#F2EFE9] scale-105 shadow-md"
+                        : "border-transparent opacity-85 hover:opacity-100"
                     }`}
                   />
                 );

@@ -113,9 +113,10 @@ public partial class MainWindow : Window
         // while keeping PIN cookies, playlists, lyrics prefs, and offline saved songs intact.
         try
         {
-            await WebView.CoreWebView2.Profile.ClearBrowsingDataAsync(
+            var clearTask = WebView.CoreWebView2.Profile.ClearBrowsingDataAsync(
                 CoreWebView2BrowsingDataKinds.DiskCache
             );
+            await Task.WhenAny(clearTask, Task.Delay(2000));
         }
         catch { }
 

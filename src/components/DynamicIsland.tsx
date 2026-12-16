@@ -8,6 +8,7 @@ import {
   saveIslandPos,
   saveLyricsPref,
 } from "@/lib/storage";
+import { formatTrackTitle } from "@/lib/trackDisplay";
 import {
   ChevronUpIcon,
   HeartIcon,
@@ -71,6 +72,10 @@ interface DynamicIslandProps {
   onToggleFavorite: () => void;
   onSetSleepTimer: (minutes: number | null) => void;
   onSelectFromQueue: (track: DriveTrack) => void;
+  onReorderQueue?: (fromIdx: number, toIdx: number) => void;
+  onRemoveFromQueue?: (trackId: string) => void;
+  onSaveQueueAsPlaylist?: () => void;
+  cleanTitles?: boolean;
   pipSupported?: boolean;
   pipActive?: boolean;
   onTogglePip?: () => void;
@@ -160,6 +165,10 @@ export function DynamicIsland({
   onToggleFavorite,
   onSetSleepTimer,
   onSelectFromQueue,
+  onReorderQueue,
+  onRemoveFromQueue,
+  onSaveQueueAsPlaylist,
+  cleanTitles = true,
   pipSupported = false,
   pipActive = false,
   onTogglePip,
@@ -189,6 +198,8 @@ export function DynamicIsland({
   const [offsetSec, setOffsetSec] = useState(0);
   const [showLyrSearch, setShowLyrSearch] = useState(false);
   const [manualQuery, setManualQuery] = useState("");
+  const [queueDragIdx, setQueueDragIdx] = useState<number | null>(null);
+  const [queueOverIdx, setQueueOverIdx] = useState<number | null>(null);
 
   const fetchedTrackIdRef = useRef("");
   const fetchedHadDurationRef = useRef(false);
@@ -212,7 +223,7 @@ export function DynamicIsland({
     (x: number, y: number, elWidth: number, elHeight: number) => {
       const pad = 12;
       const isMobile = window.innerWidth < 1024;
-      const bottomReserve = isMobile ? 74 : pad;
+      const bottomReserve = isMobile ? 74 : 68;
       const maxX = Math.max(pad, window.innerWidth - elWidth - pad);
       const maxY = Math.max(pad, window.innerHeight - elHeight - bottomReserve);
       return {
@@ -636,7 +647,9 @@ export function DynamicIsland({
     }
   };
 
-  const title = currentTrack ? currentTrack.title : "No track selected";
+  const title = currentTrack
+    ? formatTrackTitle(currentTrack.title, cleanTitles)
+    : "No track selected";
   const artist = currentTrack
     ? isBuffering
       ? "Loading audio..."
@@ -1271,13 +1284,27 @@ export function DynamicIsland({
                 )}
 
                 {pageIdx === 2 && (
-                  /* PAGE 2: COMPACT UP NEXT QUEUE */
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
+                  /* PAGE 2: COMPACT UP NEXT QUEUE (DRAG & BUTTON REORDER) */
+                  <div
+                    className="space-y-1.5"
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-white">Up Next</span>
-                      <span className="text-[10.5px] font-semibold text-[var(--island-muted)] tabular-nums">
-                        {queue.length} tracks
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10.5px] font-semibold text-[var(--island-muted)] tabular-nums">
+                          {queue.length} tracks
+                        </span>
+                        {onSaveQueueAsPlaylist && queue.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={onSaveQueueAsPlaylist}
+                            className="h-5 px-2 rounded-md bg-white/14 hover:bg-white/24 text-[10px] font-bold text-white transition-colors"
+                          >
+                            Save
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div className="max-h-[104px] overflow-y-auto shelf-scroll space-y-1 pr-1">
                       {queue.length === 0 ? (
@@ -1285,31 +1312,106 @@ export function DynamicIsland({
                           Queue is empty.
                         </p>
                       ) : (
-                        queue.slice(0, 14).map((item, idx) => {
+                        queue.slice(0, 18).map((item, idx) => {
                           const active = currentTrack?.id === item.id;
+                          const shownItemTitle = formatTrackTitle(
+                            item.title,
+                            cleanTitles
+                          );
+                          const isDrop =
+                            queueOverIdx === idx &&
+                            queueDragIdx !== null &&
+                            queueDragIdx !== idx;
                           return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onClick={() => onSelectFromQueue(item)}
-                              className={`w-full text-left px-2 py-1 rounded-lg text-xs flex items-center justify-between gap-2 transition-colors ${
-                                active
+                            <div
+                              key={`${item.id}-${idx}`}
+                              draggable={Boolean(onReorderQueue)}
+                              onDragStart={(e) => {
+                                setQueueDragIdx(idx);
+                                e.dataTransfer.effectAllowed = "move";
+                              }}
+                              onDragOver={(e) => {
+                                if (!onReorderQueue) return;
+                                e.preventDefault();
+                                if (queueOverIdx !== idx) setQueueOverIdx(idx);
+                              }}
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                if (
+                                  onReorderQueue &&
+                                  queueDragIdx !== null &&
+                                  queueDragIdx !== idx
+                                ) {
+                                  onReorderQueue(queueDragIdx, idx);
+                                }
+                                setQueueDragIdx(null);
+                                setQueueOverIdx(null);
+                              }}
+                              onDragEnd={() => {
+                                setQueueDragIdx(null);
+                                setQueueOverIdx(null);
+                              }}
+                              className={`w-full px-1.5 py-1 rounded-lg text-xs flex items-center justify-between gap-1 transition-colors ${
+                                isDrop
+                                  ? "border-t-2 border-[#D8CBB2] bg-white/15"
+                                  : active
                                   ? "bg-[#6F9FC8]/25 text-white font-bold"
                                   : "hover:bg-white/12 text-[var(--island-muted)] hover:text-white"
-                              }`}
+                              } ${queueDragIdx === idx ? "opacity-45" : ""}`}
                             >
-                              <span className="truncate">
-                                <span className="inline-block w-5 text-[10px] opacity-75 tabular-nums">
+                              <button
+                                type="button"
+                                onClick={() => onSelectFromQueue(item)}
+                                className="flex-1 min-w-0 text-left truncate flex items-center gap-1"
+                              >
+                                <span className="inline-block w-4 text-[10px] opacity-75 tabular-nums shrink-0">
                                   {active ? "●" : String(idx + 1).padStart(2, "0")}
                                 </span>
-                                {item.title}
-                              </span>
-                              {active && (
-                                <span className="text-[10px] text-[#6F9FC8] shrink-0">
-                                  Now
-                                </span>
-                              )}
-                            </button>
+                                <span className="truncate">{shownItemTitle}</span>
+                              </button>
+                              <div className="flex items-center gap-0.5 shrink-0">
+                                {active ? (
+                                  <span className="text-[10px] text-[#6F9FC8] px-1">
+                                    Now
+                                  </span>
+                                ) : (
+                                  <>
+                                    {onReorderQueue && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          disabled={idx === 0}
+                                          onClick={() => onReorderQueue(idx, idx - 1)}
+                                          aria-label={`Move ${shownItemTitle} up`}
+                                          className="w-5 h-5 rounded text-[10px] hover:bg-white/18 disabled:opacity-25 flex items-center justify-center"
+                                        >
+                                          &uarr;
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={idx >= Math.min(queue.length, 18) - 1}
+                                          onClick={() => onReorderQueue(idx, idx + 1)}
+                                          aria-label={`Move ${shownItemTitle} down`}
+                                          className="w-5 h-5 rounded text-[10px] hover:bg-white/18 disabled:opacity-25 flex items-center justify-center"
+                                        >
+                                          &darr;
+                                        </button>
+                                      </>
+                                    )}
+                                    {onRemoveFromQueue && queue.length > 1 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onRemoveFromQueue(item.id)}
+                                        aria-label={`Remove ${shownItemTitle}`}
+                                        className="w-5 h-5 rounded text-[10px] hover:bg-white/18 flex items-center justify-center"
+                                      >
+                                        &times;
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </div>
                           );
                         })
                       )}

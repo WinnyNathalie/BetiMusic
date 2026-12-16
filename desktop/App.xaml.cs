@@ -20,13 +20,39 @@ public partial class App : System.Windows.Application
     private Forms.ToolStripMenuItem? _trayStickNotchItem;
     private bool _isQuitting;
 
+    private static readonly string LogPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "BetiMusic",
+        "startup.log"
+    );
+
+    private static void WriteLog(string msg)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(LogPath)!);
+            File.AppendAllText(LogPath, $"[{DateTime.Now:HH:mm:ss}] {msg}\n");
+        }
+        catch { }
+    }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
+        DispatcherUnhandledException += (_, args) =>
+        {
+            WriteLog($"UNHANDLED: {args.Exception}");
+            args.Handled = true;
+        };
+
+        try { File.WriteAllText(LogPath, ""); } catch { }
+        WriteLog($"OnStartup args=[{string.Join(" ", e.Args)}]");
+
         _singleInstanceMutex = new Mutex(true, "BetiMusicDesktop_SingleInstance_v1", out bool createdNew);
         if (!createdNew)
         {
+            WriteLog("Secondary instance -> signaling wake event");
             try
             {
                 using var existing = EventWaitHandle.OpenExisting("BetiMusicDesktop_Wake_v1");
@@ -98,9 +124,10 @@ public partial class App : System.Windows.Application
         }
         else
         {
-            _mainWindow.Show();
+            ShowMainWindow();
         }
         _islandWindow.Show();
+        WriteLog($"Shown main={_mainWindow.IsVisible} island={_islandWindow.IsVisible}");
     }
 
     private void SetupTray()
@@ -199,12 +226,17 @@ public partial class App : System.Windows.Application
     public void ShowMainWindow()
     {
         if (_mainWindow == null) return;
+        _mainWindow.ShowInTaskbar = true;
         if (!_mainWindow.IsVisible) _mainWindow.Show();
         if (_mainWindow.WindowState == WindowState.Minimized)
         {
             _mainWindow.WindowState = WindowState.Normal;
         }
+        bool prevTop = _mainWindow.Topmost;
+        _mainWindow.Topmost = true;
         _mainWindow.Activate();
+        _mainWindow.Topmost = prevTop;
+        _mainWindow.Focus();
     }
 
     private void ToggleIsland()
