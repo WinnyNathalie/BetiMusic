@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { isSessionUnlocked } from "@/lib/auth";
-import { fetchDriveAudioTracks, isDriveConfigured } from "@/lib/drive";
+import { fetchDriveAudioTracksWithMeta, isDriveConfigured } from "@/lib/drive";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +22,7 @@ export async function GET() {
       {
         configured: false,
         tracks: [],
+        truncated: false,
         syncedAt: new Date().toISOString(),
       },
       { headers: NO_STORE_HEADERS }
@@ -29,20 +30,24 @@ export async function GET() {
   }
 
   try {
-    const tracks = await fetchDriveAudioTracks();
+    const { tracks, truncated } = await fetchDriveAudioTracksWithMeta();
     return NextResponse.json(
       {
         configured: true,
         tracks,
+        truncated,
         syncedAt: new Date().toISOString(),
       },
       { headers: NO_STORE_HEADERS }
     );
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to load Google Drive files.";
+  } catch {
     return NextResponse.json(
-      { configured: true, error: message, tracks: [] },
+      {
+        configured: true,
+        error: "Failed to load Google Drive files. Check API configuration and network.",
+        tracks: [],
+        truncated: false,
+      },
       { status: 502, headers: NO_STORE_HEADERS }
     );
   }

@@ -1,7 +1,14 @@
 import crypto from "crypto";
+import type {
+  FocusProfile,
+  ListeningEvent,
+  MetadataOverride,
+  PlaybackCheckpoint,
+} from "@/data/schemas/v2";
 import type { CustomPlaylist, JacketThemeKey } from "@/types/music";
 
 const LIBRARY_FILENAME = "betimusic-library.json";
+const MAX_PAYLOAD_BYTES = 4 * 1024 * 1024;
 const VALID_THEMES: JacketThemeKey[] = [
   "midnight",
   "coastal",
@@ -16,11 +23,23 @@ const VALID_THEMES: JacketThemeKey[] = [
 ];
 
 export interface CloudLibraryPayload {
-  version: 1;
+  version: 1 | 2;
+  revision: number;
   updatedAt: string;
   favorites: string[];
+  favoriteTombstones?: Record<string, string>;
   playlists: CustomPlaylist[];
+  playlistTombstones?: Record<string, string>;
+  metadataOverrides?: MetadataOverride[];
+  focusProfiles?: FocusProfile[];
+  lastCheckpoint?: PlaybackCheckpoint | null;
+  listeningEvents?: ListeningEvent[];
 }
+
+export type CloudLibraryReadResult =
+  | { status: "missing"; library: null }
+  | { status: "corrupt"; library: null; error: string }
+  | { status: "ok"; library: CloudLibraryPayload };
 
 let cachedToken: { accessToken: string; expiresAt: number } | null = null;
 
@@ -40,7 +59,11 @@ function getNormalizedPrivateKey(): string {
   ) {
     raw = raw.slice(1, -1);
   }
-  raw = raw.replace(/\\\\n/g, "\n").replace(/\\n/g, "\n").replace(/\r/g, "").trim();
+  raw = raw
+    .replace(/\\\\n/g, "\n")
+    .replace(/\\n/g, "\n")
+    .replace(/\r/g, "")
+    .trim();
 
   const match = raw.match(
     /-----BEGIN ([A-Z ]+)-----([\s\S]+?)-----END \1-----/
@@ -113,6 +136,7 @@ async function getServiceAccountAccessToken(): Promise<string> {
       assertion,
     }),
     cache: "no-store",
+    signal: AbortSignal.timeout(12_000),
   });
 
   const tokenData = (await tokenRes.json()) as {
@@ -123,11 +147,7 @@ async function getServiceAccountAccessToken(): Promise<string> {
   };
 
   if (!tokenRes.ok || !tokenData.access_token) {
-    throw new Error(
-      tokenData.error_description ||
-        tokenData.error ||
-        "Failed to authenticate Google Service Account."
-    );
+    throw new Error("Failed to authenticate Google Service Account.");
   }
 
   cachedToken = {
@@ -156,21 +176,36 @@ async function findLibraryFileId(
     {
       headers: { Authorization: `Bearer ${accessToken}` },
       cache: "no-store",
+      signal: AbortSignal.timeout(12_000),
     }
   );
 
   if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Drive search failed (${res.status}): ${errText}`);
+    throw new Error(`Drive search failed (${res.status}).`);
   }
 
   const data = (await res.json()) as { files?: Array<{ id: string }> };
   return data.files?.[0]?.id || null;
 }
 
-function sanitizeLibrary(raw: unknown): CloudLibraryPayload | null {
-  if (!raw || typeof raw !== "object") return null;
+function sanitizeTombstones(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof k === "string" && typeof v === "string" && k.length < 128) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+export function sanitizeLibraryPayload(raw: unknown): CloudLibraryPayload | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const obj = raw as Partial<CloudLibraryPayload>;
+  const hasKnownKey =
+    "favorites" in obj || "playlists" in obj || "version" in obj;
+  if (!hasKnownKey) return null;
+
   const favorites = Array.isArray(obj.favorites)
     ? obj.favorites.filter((x): x is string => typeof x === "string")
     : [];
@@ -186,35 +221,64 @@ function sanitizeLibrary(raw: unknown): CloudLibraryPayload | null {
         .map((p) => ({
           ...p,
           theme: VALID_THEMES.includes(p.theme) ? p.theme : "dune",
-          trackIds: p.trackIds.filter((id): id is string => typeof id === "string"),
+          trackIds: p.trackIds.filter(
+            (id): id is string => typeof id === "string"
+          ),
           coverImage:
-            typeof p.coverImage === "string" && p.coverImage.startsWith("data:image/")
+            typeof p.coverImage === "string" &&
+            p.coverImage.startsWith("data:image/") &&
+            p.coverImage.length <= 600_000
               ? p.coverImage
               : undefined,
         }))
     : [];
 
+  const revision =
+    typeof obj.revision === "number" && Number.isFinite(obj.revision) && obj.revision >= 0
+      ? Math.floor(obj.revision)
+      : 1;
+
   return {
-    version: 1,
-    updatedAt: typeof obj.updatedAt === "string" ? obj.updatedAt : new Date().toISOString(),
+    version: obj.version === 2 ? 2 : 1,
+    revision,
+    updatedAt:
+      typeof obj.updatedAt === "string"
+        ? obj.updatedAt
+        : new Date().toISOString(),
     favorites,
+    favoriteTombstones: sanitizeTombstones(obj.favoriteTombstones),
     playlists,
+    playlistTombstones: sanitizeTombstones(obj.playlistTombstones),
+    metadataOverrides: Array.isArray(obj.metadataOverrides)
+      ? (obj.metadataOverrides as MetadataOverride[]).slice(0, 2000)
+      : [],
+    focusProfiles: Array.isArray(obj.focusProfiles)
+      ? (obj.focusProfiles as FocusProfile[]).slice(0, 100)
+      : [],
+    lastCheckpoint:
+      obj.lastCheckpoint && typeof obj.lastCheckpoint === "object"
+        ? (obj.lastCheckpoint as PlaybackCheckpoint)
+        : null,
+    listeningEvents: Array.isArray(obj.listeningEvents)
+      ? (obj.listeningEvents as ListeningEvent[]).slice(-500)
+      : [],
   };
 }
 
-export async function readLibraryFromDrive(): Promise<CloudLibraryPayload | null> {
+export async function readLibraryStatusFromDrive(): Promise<CloudLibraryReadResult> {
   const folderId = extractFolderId(process.env.GOOGLE_DRIVE_FOLDER_ID);
-  if (!folderId) return null;
+  if (!folderId) return { status: "missing", library: null };
 
   const token = await getServiceAccountAccessToken();
   const fileId = await findLibraryFileId(token, folderId);
-  if (!fileId) return null;
+  if (!fileId) return { status: "missing", library: null };
 
   const res = await fetch(
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
     {
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
     }
   );
 
@@ -223,38 +287,117 @@ export async function readLibraryFromDrive(): Promise<CloudLibraryPayload | null
   }
 
   const text = (await res.text()).trim();
-  if (!text || text === "{}") return null;
+  if (!text) {
+    return {
+      status: "corrupt",
+      library: null,
+      error: "Cloud library file is empty/corrupted.",
+    };
+  }
   try {
     const json = JSON.parse(text);
-    const parsed = sanitizeLibrary(json);
-    if (!parsed || (parsed.favorites.length === 0 && parsed.playlists.length === 0)) {
-      return null;
+    const parsed = sanitizeLibraryPayload(json);
+    if (!parsed) {
+      return {
+        status: "corrupt",
+        library: null,
+        error: "Cloud library schema is invalid.",
+      };
     }
-    return parsed;
+    return { status: "ok", library: parsed };
   } catch {
-    return null;
+    return {
+      status: "corrupt",
+      library: null,
+      error: "Cloud library JSON could not be parsed.",
+    };
   }
 }
 
+export async function readLibraryFromDrive(): Promise<CloudLibraryPayload | null> {
+  const res = await readLibraryStatusFromDrive();
+  return res.status === "ok" ? res.library : null;
+}
+
+export type WriteLibraryResult =
+  | { ok: true; library: CloudLibraryPayload }
+  | { ok: false; conflict: true; remoteLibrary: CloudLibraryPayload }
+  | { ok: false; conflict: false; error: string };
+
 export async function writeLibraryToDrive(input: {
+  expectedRevision?: number;
+  force?: boolean;
   favorites: string[];
+  favoriteTombstones?: Record<string, string>;
   playlists: CustomPlaylist[];
-}): Promise<CloudLibraryPayload> {
+  playlistTombstones?: Record<string, string>;
+  metadataOverrides?: MetadataOverride[];
+  focusProfiles?: FocusProfile[];
+  lastCheckpoint?: PlaybackCheckpoint | null;
+  listeningEvents?: ListeningEvent[];
+}): Promise<WriteLibraryResult> {
   const folderId = extractFolderId(process.env.GOOGLE_DRIVE_FOLDER_ID);
   if (!folderId) {
-    throw new Error("GOOGLE_DRIVE_FOLDER_ID is not configured.");
+    return {
+      ok: false,
+      conflict: false,
+      error: "GOOGLE_DRIVE_FOLDER_ID is not configured.",
+    };
   }
 
   const token = await getServiceAccountAccessToken();
+  const existingId = await findLibraryFileId(token, folderId);
+
+  let currentRemoteRevision = 0;
+  if (existingId) {
+    const current = await readLibraryStatusFromDrive();
+    if (current.status === "corrupt" && !input.force) {
+      return {
+        ok: false,
+        conflict: false,
+        error:
+          "Cloud library file appears corrupted. Refusing automatic overwrite.",
+      };
+    }
+    if (current.status === "ok") {
+      currentRemoteRevision = current.library.revision;
+      if (
+        typeof input.expectedRevision === "number" &&
+        !input.force &&
+        input.expectedRevision < currentRemoteRevision
+      ) {
+        return {
+          ok: false,
+          conflict: true,
+          remoteLibrary: current.library,
+        };
+      }
+    }
+  }
+
+  const nextRevision = Math.max(currentRemoteRevision, input.expectedRevision ?? 0) + 1;
   const payload: CloudLibraryPayload = {
-    version: 1,
+    version: 2,
+    revision: nextRevision,
     updatedAt: new Date().toISOString(),
     favorites: input.favorites,
+    favoriteTombstones: sanitizeTombstones(input.favoriteTombstones),
     playlists: input.playlists,
+    playlistTombstones: sanitizeTombstones(input.playlistTombstones),
+    metadataOverrides: (input.metadataOverrides ?? []).slice(0, 2000),
+    focusProfiles: (input.focusProfiles ?? []).slice(0, 100),
+    lastCheckpoint: input.lastCheckpoint ?? null,
+    listeningEvents: (input.listeningEvents ?? []).slice(-500),
   };
-  const bodyString = JSON.stringify(payload, null, 2);
 
-  const existingId = await findLibraryFileId(token, folderId);
+  const bodyString = JSON.stringify(payload, null, 2);
+  if (Buffer.byteLength(bodyString, "utf8") > MAX_PAYLOAD_BYTES) {
+    return {
+      ok: false,
+      conflict: false,
+      error: "Sync payload exceeds maximum size limit (4 MB).",
+    };
+  }
 
   if (existingId) {
     const updateRes = await fetch(
@@ -269,16 +412,19 @@ export async function writeLibraryToDrive(input: {
         },
         body: bodyString,
         cache: "no-store",
+        signal: AbortSignal.timeout(20_000),
       }
     );
     if (!updateRes.ok) {
-      const errText = await updateRes.text();
-      throw new Error(`Failed to update ${LIBRARY_FILENAME} (${updateRes.status}): ${errText}`);
+      return {
+        ok: false,
+        conflict: false,
+        error: `Failed to update cloud library (${updateRes.status}).`,
+      };
     }
-    return payload;
+    return { ok: true, library: payload };
   }
 
-  // Create betimusic-library.json inside the MUSIC folder using multipart upload
   const boundary = `betimusic_${Date.now()}`;
   const metadata = JSON.stringify({
     name: LIBRARY_FILENAME,
@@ -308,13 +454,17 @@ export async function writeLibraryToDrive(input: {
       },
       body: multipartBody,
       cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
     }
   );
 
   if (!createRes.ok) {
-    const errText = await createRes.text();
-    throw new Error(`Failed to create ${LIBRARY_FILENAME} (${createRes.status}): ${errText}`);
+    return {
+      ok: false,
+      conflict: false,
+      error: `Failed to create cloud library (${createRes.status}).`,
+    };
   }
 
-  return payload;
+  return { ok: true, library: payload };
 }

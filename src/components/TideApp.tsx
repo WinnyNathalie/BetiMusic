@@ -14,41 +14,139 @@ import {
 } from "@/types/music";
 import {
   loadAmbientVolume,
+  loadAutoResumePlayback,
   loadCleanTitles,
   loadCrossfadeSec,
   loadEqPreset,
   loadFavorites,
+  loadGaplessEnabled,
   loadLastPlayed,
   loadListeningStats,
   loadOfflineTracksMeta,
   loadPlaybackRate,
   loadPlaylists,
+  loadResumeEnabled,
+  loadShuffleMode,
   loadSortMode,
   loadTheme,
   loadVolume,
   saveAmbientVolume,
+  saveAutoResumePlayback,
   saveCleanTitles,
   saveCrossfadeSec,
   saveEqPreset,
   saveFavorites,
+  saveGaplessEnabled,
   saveLastPlayed,
   saveListeningStats,
   savePlaybackRate,
   savePlaylists,
+  saveResumeEnabled,
+  saveShuffleMode,
   saveSortMode,
   saveTheme,
   saveVolume,
 } from "@/lib/storage";
 import { audioEngine } from "@/lib/audioEngine";
+import { ensureV1ToV2Migration } from "@/data/repositories/migration";
+import type {
+  FocusEndAction,
+  FocusProfile,
+  FocusTimerMode,
+  ListeningEvent,
+  MetadataOverride,
+  MetadataPatch,
+  PlaybackCheckpoint,
+  ShuffleMode,
+} from "@/data/schemas/v2";
+import {
+  listPersistedListeningEvents,
+  PlaybackEventRecorder,
+  recordListeningEvent,
+} from "@/features/insights/eventRecorder";
+import {
+  downloadManager,
+  type DownloadManagerSnapshot,
+} from "@/features/downloads/downloadManager";
+import {
+  applyAudioOutputToElements,
+  isAudioOutputSelectionSupported,
+  listAudioOutputDevices,
+  loadSavedAudioOutputId,
+  saveAudioOutputId,
+  subscribeAudioDeviceChanges,
+  type AudioOutputDeviceInfo,
+} from "@/features/playback/audioOutput";
+import {
+  computeEffectiveCrossfadeSec,
+  DualDeckCrossfader,
+  loadCrossfadeAlbumException,
+  saveCrossfadeAlbumException,
+} from "@/features/playback/crossfadeDeck";
+import {
+  analyzeTrackUrlLoudness,
+  computeNormalizationLinearGain,
+  getCachedLoudness,
+  getTrackSourceVersion,
+  loadNormalizeVolumeEnabled,
+  saveNormalizeVolumeEnabled,
+} from "@/features/playback/loudness";
+import {
+  loadAllMetadataOverrides,
+  resolveEffectiveTrack,
+  restoreOriginalMetadata,
+  saveMetadataOverride,
+  type EffectiveTrack,
+} from "@/features/library/metadataService";
+import {
+  createIdleFocusSession,
+  evaluateFocusTick,
+  extendFocusSession,
+  getDefaultFocusProfiles,
+  getFocusDisplayMs,
+  loadActiveFocusSession,
+  loadFocusProfiles,
+  saveActiveFocusSession,
+  saveFocusProfiles,
+  skipFocusBreak,
+  startFocusSession,
+  togglePauseFocusSession,
+  type FocusSessionState,
+} from "@/features/focus/focusEngine";
+import {
+  applyConflictResolution,
+  clearOutboxOperations,
+  computeSyncBackoffMs,
+  enqueueSyncOperation,
+  listPendingOutboxOperations,
+  loadLastSyncedRevision,
+  loadStoredTombstones,
+  mergeSyncStates,
+  saveLastSyncedRevision,
+  saveStoredTombstones,
+  type SyncableLibraryState,
+  type SyncConflictItem,
+  type SyncStatusSnapshot,
+} from "@/features/sync/syncEngine";
+import { createQueueItems } from "@/features/playback/queue";
+import {
+  getDeviceLabel,
+  getOrCreateDeviceId,
+  loadLocalPlaybackCheckpoint,
+  resolveCheckpointAgainstLibrary,
+  savePlaybackCheckpoint,
+} from "@/features/playback/session";
+import {
+  generateShuffleOrder,
+  pickNextInShuffleCycle,
+} from "@/features/playback/shuffle";
+import { GaplessPreloader } from "@/features/playback/transitions";
 import { formatTrackTitle } from "@/lib/trackDisplay";
 import { ambientEngine } from "@/lib/ambientAudio";
 import {
-  clearAllOfflineTracks,
   getOfflineTrackBlobUrl,
   isOfflineCacheSupported,
   listOfflineTrackIds,
-  removeTrackOffline,
-  saveTrackOffline,
 } from "@/lib/offlineCache";
 import { BackdropTexture } from "./BackdropTexture";
 import { BetiMascot } from "./BetiMascot";
@@ -59,6 +157,8 @@ import {
   openDocumentPipWindow,
 } from "./MiniPipPlayer";
 import {
+  CheckIcon,
+  DownloadIcon,
   HeartIcon,
   HomeIcon,
   PlayIcon,
@@ -69,6 +169,19 @@ import {
   SyncIcon,
   TracksIcon,
 } from "./Icons";
+import {
+  isAllowedDesktopCommand,
+  sanitizeDesktopConfigPatch,
+  type BetiDesktopBridge,
+  type DesktopConfigPatch,
+  type DesktopConfigSnapshot,
+} from "@/types/bridge";
+import { DesktopSettingsModal } from "./desktop/DesktopSettingsModal";
+import { DownloadsView } from "./downloads/DownloadsView";
+import { FocusPanelView } from "./focus/FocusPanelView";
+import { InsightsView } from "./insights/InsightsView";
+import { MetadataEditorModal } from "./library/MetadataEditorModal";
+import { SmartPlaylistsView } from "./library/SmartPlaylistsView";
 import { PinGate } from "./PinGate";
 import {
   AddSongsToPlaylistModal,
@@ -82,18 +195,18 @@ import { QueueModal } from "./QueueModal";
 import { SettingsModal } from "./SettingsModal";
 import { StatsModal } from "./StatsModal";
 
-type NavKey = "home" | "all" | "fav" | "recent" | "most" | "playlists";
+type NavKey =
+  | "home"
+  | "all"
+  | "fav"
+  | "recent"
+  | "most"
+  | "playlists"
+  | "downloads"
+  | "smart"
+  | "insights"
+  | "focus";
 const TRACKS_PER_PAGE = 20;
-
-interface BetiDesktopBridge {
-  isDesktop?: boolean;
-  sendState: (state: Record<string, unknown>) => void;
-  onCommand: (handler: (cmd: { type: string; payload?: unknown }) => void) => () => void;
-  onLyricsRequest?: (
-    handler: (req: { reqId: string; queryString: string }) => void
-  ) => () => void;
-  sendLyricsResponse?: (res: { reqId: string; data: unknown }) => void;
-}
 
 function getDesktopBridge(): BetiDesktopBridge | null {
   if (typeof window === "undefined") return null;
@@ -134,9 +247,38 @@ export function TideApp() {
   const [playlists, setPlaylists] = useState<CustomPlaylist[]>([]);
   const [cloudSyncEnabled, setCloudSyncEnabled] = useState(false);
   const [cloudSyncError, setCloudSyncError] = useState("");
+  const [syncStatus, setSyncStatus] = useState<SyncStatusSnapshot>({
+    state: "not_configured",
+    lastSyncedAt: null,
+    pendingCount: 0,
+    revision: 0,
+    errorMessage: null,
+    conflicts: [],
+  });
+  const [downloadSnapshot, setDownloadSnapshot] = useState<DownloadManagerSnapshot>(() =>
+    downloadManager.getSnapshot()
+  );
   const cloudHydratedRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncRetryCountRef = useRef(0);
+  const syncInFlightRef = useRef(false);
+  const syncWithCloudRef = useRef<(opts?: { forcePush?: boolean }) => Promise<void>>(
+    async () => {}
+  );
   const lastCloudSyncAtRef = useRef(0);
+  const favoritesRef = useRef<string[]>([]);
+  const playlistsRef = useRef<CustomPlaylist[]>([]);
+  const metadataOverridesRef = useRef<MetadataOverride[]>([]);
+  const focusProfilesRef = useRef<FocusProfile[]>([]);
+  const tracksRef = useRef<DriveTrack[]>([]);
+  const isPlayingRef = useRef(false);
+  const resumeEnabledRef = useRef(true);
+  const tombstonesRef = useRef<{
+    favorites: Record<string, string>;
+    playlists: Record<string, string>;
+  }>({ favorites: {}, playlists: {} });
+  const syncedRevisionRef = useRef(0);
   const restoredLastPlayedRef = useRef(false);
   const pendingResumeTimeRef = useRef<number | null>(null);
   const lastSavedTimeRef = useRef(-1);
@@ -158,10 +300,48 @@ export function TideApp() {
   // Audio DSP, Crossfade, Speed, A-B Loop, Offline Filter & Listening Stats
   const [eqPreset, setEqPreset] = useState<EqPresetKey>("normal");
   const [crossfadeSec, setCrossfadeSec] = useState(2);
+  const [crossfadeAlbumException, setCrossfadeAlbumException] = useState(true);
+  const [normalizeVolume, setNormalizeVolume] = useState(false);
+  const [normalizationStatus, setNormalizationStatus] = useState("");
+  const [audioOutputSupported, setAudioOutputSupported] = useState(false);
+  const [audioOutputs, setAudioOutputs] = useState<AudioOutputDeviceInfo[]>([]);
+  const [selectedOutputId, setSelectedOutputId] = useState("");
   const [playbackRate, setPlaybackRate] = useState(1);
+
+  // Library Intelligence (FR-10 Metadata Overrides & FR-21 Listening Events)
+  const [metadataOverrides, setMetadataOverrides] = useState<MetadataOverride[]>([]);
+  const [editingMetadataTrack, setEditingMetadataTrack] =
+    useState<EffectiveTrack | null>(null);
+  const [listeningEvents, setListeningEvents] = useState<ListeningEvent[]>([]);
+
+  // Focus Mode 2.0 & Focus Profiles (FR-17, FR-18)
+  const [focusProfiles, setFocusProfiles] = useState<FocusProfile[]>(() =>
+    getDefaultFocusProfiles()
+  );
+  const [activeFocusProfileId, setActiveFocusProfileId] = useState<string | null>(
+    "fp_deep_work"
+  );
+  const [focusSession, setFocusSession] = useState<FocusSessionState>(() =>
+    createIdleFocusSession(getDefaultFocusProfiles()[0])
+  );
+  const [focusNowMs, setFocusNowMs] = useState(0);
+  const [minimalistUi, setMinimalistUi] = useState(false);
+  const [desktopSettingsOpen, setDesktopSettingsOpen] = useState(false);
+  const [desktopConfig, setDesktopConfig] =
+    useState<DesktopConfigSnapshot | null>(null);
   const [loopA, setLoopA] = useState<number | null>(null);
   const [loopB, setLoopB] = useState<number | null>(null);
   const [offlineOnly, setOfflineOnly] = useState(false);
+  const [resumeEnabled, setResumeEnabled] = useState(true);
+  const [autoResumePlayback, setAutoResumePlayback] = useState(false);
+  const [gaplessEnabled, setGaplessEnabled] = useState(true);
+  const [shuffleMode, setShuffleMode] = useState<ShuffleMode>("balanced");
+  const [continueBanner, setContinueBanner] = useState<{
+    track: DriveTrack;
+    positionSec: number;
+    queueCount: number;
+    sourceLabel?: string;
+  } | null>(null);
   const [listeningStats, setListeningStats] = useState<ListeningStats>({
     playCounts: {},
     recentIds: [],
@@ -171,6 +351,12 @@ export function TideApp() {
   const crossfadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listenAccumRef = useRef(0);
   const lastAudioSecRef = useRef(0);
+  const shuffleSeedRef = useRef<number>(1337);
+  const playedInCycleRef = useRef<string[]>([]);
+  const checkpointRevisionRef = useRef(0);
+  const gaplessPreloaderRef = useRef<GaplessPreloader | null>(null);
+  const crossfaderRef = useRef<DualDeckCrossfader | null>(null);
+  const eventRecorderRef = useRef<PlaybackEventRecorder | null>(null);
 
   // Optional Ambient Sound Layer (always defaults to OFF)
   const [ambientMode, setAmbientMode] = useState<AmbientMode>("off");
@@ -214,25 +400,101 @@ export function TideApp() {
     setEqPreset(savedEq);
     audioEngine.setPreset(savedEq);
     setCrossfadeSec(loadCrossfadeSec());
+    setCrossfadeAlbumException(loadCrossfadeAlbumException());
+    setNormalizeVolume(loadNormalizeVolumeEnabled());
     setPlaybackRate(loadPlaybackRate());
+    setResumeEnabled(loadResumeEnabled());
+    setAutoResumePlayback(loadAutoResumePlayback());
+    setGaplessEnabled(loadGaplessEnabled());
+    setShuffleMode(loadShuffleMode());
     setListeningStats(loadListeningStats());
     setFavorites(loadFavorites());
     setPlaylists(loadPlaylists());
+    tombstonesRef.current = loadStoredTombstones();
+    syncedRevisionRef.current = loadLastSyncedRevision();
+    gaplessPreloaderRef.current = new GaplessPreloader();
+    crossfaderRef.current = new DualDeckCrossfader();
+    eventRecorderRef.current = new PlaybackEventRecorder(getOrCreateDeviceId());
+    void ensureV1ToV2Migration().catch(() => {});
+    void loadAllMetadataOverrides().then(setMetadataOverrides).catch(() => {});
+    void listPersistedListeningEvents().then(setListeningEvents).catch(() => {});
+    void loadFocusProfiles()
+      .then((profs) => {
+        setFocusProfiles(profs);
+        const savedSession = loadActiveFocusSession();
+        if (savedSession) {
+          setFocusSession(savedSession);
+          if (savedSession.profileId) setActiveFocusProfileId(savedSession.profileId);
+        } else if (profs[0]) {
+          setActiveFocusProfileId(profs[0].id);
+          setFocusSession(createIdleFocusSession(profs[0]));
+        }
+      })
+      .catch(() => {});
+    setFocusNowMs(Date.now());
+
+    // Phase 3: Audio Output Device capability & enumeration (FR-06)
+    const outSupported = isAudioOutputSelectionSupported();
+    setAudioOutputSupported(outSupported);
+    let unsubAudioDevices = () => {};
+    if (outSupported) {
+      const savedOutId = loadSavedAudioOutputId();
+      setSelectedOutputId(savedOutId);
+      const refreshOutputs = async () => {
+        const list = await listAudioOutputDevices();
+        setAudioOutputs(list);
+      };
+      void refreshOutputs();
+      unsubAudioDevices = subscribeAudioDeviceChanges(() => {
+        void refreshOutputs();
+      });
+    }
+    void listPendingOutboxOperations().then((ops) => {
+      setSyncStatus((prev) => ({
+        ...prev,
+        revision: syncedRevisionRef.current,
+        pendingCount: ops.length,
+        state:
+          ops.length > 0 && typeof navigator !== "undefined" && !navigator.onLine
+            ? "pending_offline"
+            : prev.state,
+      }));
+    });
+    const unsubDownloads = downloadManager.subscribe((snap) => {
+      setDownloadSnapshot(snap);
+      setOfflineIds(snap.completedTrackIds);
+      setSavingOfflineBatch(snap.activeCount > 0 || snap.queuedCount > 0);
+    });
     setVolume(loadVolume());
     setSortMode(loadSortMode());
     setAmbientVolume(loadAmbientVolume());
     setPipSupported(isDocumentPipSupported());
-    setIsDesktopShell(Boolean(getDesktopBridge()));
+    const bridgeMount = getDesktopBridge();
+    setIsDesktopShell(Boolean(bridgeMount));
+    const unsubDesktopCfg = bridgeMount?.onDesktopConfig?.((cfg) => {
+      setDesktopConfig(cfg);
+    });
+    bridgeMount?.requestDesktopConfig?.();
     const hasOffline = isOfflineCacheSupported();
     setOfflineSupported(hasOffline);
     if (hasOffline) {
-      void listOfflineTrackIds().then(setOfflineIds);
+      void downloadManager.initialize([]).catch(() => {
+        void listOfflineTrackIds().then(setOfflineIds);
+      });
     }
     if (window.innerWidth < 1024) {
       setActiveNav("all");
     }
     return () => {
+      unsubDownloads();
+      unsubAudioDevices();
+      unsubDesktopCfg?.();
+      if (syncRetryTimerRef.current) clearTimeout(syncRetryTimerRef.current);
       ambientEngine.dispose();
+      gaplessPreloaderRef.current?.clear();
+      crossfaderRef.current?.cancel(audioRef.current, volume);
+      const pendingEvt = eventRecorderRef.current?.finalize("stopped");
+      if (pendingEvt) void recordListeningEvent(pendingEvt).catch(() => {});
       if (activeBlobUrlRef.current) {
         URL.revokeObjectURL(activeBlobUrlRef.current);
         activeBlobUrlRef.current = null;
@@ -314,6 +576,9 @@ export function TideApp() {
         const list = data.tracks || [];
         setTracks(list);
         setActiveQueue((prev) => (prev.length === 0 ? list : prev));
+        if (isOfflineCacheSupported()) {
+          void downloadManager.initialize(list).catch(() => {});
+        }
         setStatusMsg(list.length > 0 ? `Synced ${list.length} tracks` : "");
         setTimeout(() => setStatusMsg(""), 2500);
       }
@@ -322,6 +587,9 @@ export function TideApp() {
       if (cachedOffline.length > 0) {
         setTracks(cachedOffline);
         setActiveQueue((prev) => (prev.length === 0 ? cachedOffline : prev));
+        if (isOfflineCacheSupported()) {
+          void downloadManager.initialize(cachedOffline).catch(() => {});
+        }
         setTracksError("");
         setStatusMsg(`Offline mode (${cachedOffline.length} saved)`);
         setTimeout(() => setStatusMsg(""), 3500);
@@ -334,6 +602,29 @@ export function TideApp() {
     }
   }, []);
 
+  // Keep refs synchronized for async sync callbacks without stale closures
+  useEffect(() => {
+    favoritesRef.current = favorites;
+  }, [favorites]);
+  useEffect(() => {
+    playlistsRef.current = playlists;
+  }, [playlists]);
+  useEffect(() => {
+    metadataOverridesRef.current = metadataOverrides;
+  }, [metadataOverrides]);
+  useEffect(() => {
+    focusProfilesRef.current = focusProfiles;
+  }, [focusProfiles]);
+  useEffect(() => {
+    tracksRef.current = tracks;
+  }, [tracks]);
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+  useEffect(() => {
+    resumeEnabledRef.current = resumeEnabled;
+  }, [resumeEnabled]);
+
   const formatSyncError = (raw?: string): string => {
     if (!raw) return "Drive sync failed";
     if (raw.includes("storageQuotaExceeded")) {
@@ -342,96 +633,363 @@ export function TideApp() {
     return raw.length > 90 ? `${raw.slice(0, 87)}...` : raw;
   };
 
-  const pushLibraryToCloud = useCallback(
-    (nextFavs: string[], nextPlaylists: CustomPlaylist[]) => {
-      if (!cloudSyncEnabled || !cloudHydratedRef.current) return;
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = setTimeout(async () => {
-        saveTimerRef.current = null;
-        setStatusMsg("Saving to Drive...");
-        try {
-          const res = await fetch("/api/library", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              favorites: nextFavs,
-              playlists: nextPlaylists,
-            }),
-          });
-          const data = (await res.json().catch(() => ({}))) as { error?: string };
-          if (res.ok) {
-            setCloudSyncError("");
-            lastCloudSyncAtRef.current = Date.now();
-            setStatusMsg("Saved to Drive");
-            setTimeout(() => setStatusMsg(""), 2000);
-          } else {
-            setCloudSyncError(formatSyncError(data.error));
-            setStatusMsg("Drive save failed");
-            setTimeout(() => setStatusMsg(""), 3000);
-          }
-        } catch {
-          setCloudSyncError("Network error while saving to Drive");
-          setStatusMsg("Drive save failed");
-          setTimeout(() => setStatusMsg(""), 3000);
-        }
-      }, 650);
-    },
-    [cloudSyncEnabled]
-  );
+  const syncWithCloud = useCallback(async (opts?: { forcePush?: boolean }) => {
+    if (syncInFlightRef.current) return;
+    if (syncRetryTimerRef.current) {
+      clearTimeout(syncRetryTimerRef.current);
+      syncRetryTimerRef.current = null;
+    }
 
-  const loadCloudLibrary = useCallback(async () => {
+    const pendingOps = await listPendingOutboxOperations();
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setSyncStatus((prev) => ({
+        ...prev,
+        state: pendingOps.length > 0 ? "pending_offline" : prev.state,
+        pendingCount: pendingOps.length,
+        errorMessage: null,
+      }));
+      return;
+    }
+
+    syncInFlightRef.current = true;
+    setSyncStatus((prev) => ({
+      ...prev,
+      state: "syncing",
+      pendingCount: pendingOps.length,
+      errorMessage: null,
+    }));
+
     try {
       const res = await fetch("/api/library", { cache: "no-store" });
       const data = (await res.json().catch(() => ({}))) as {
         cloudEnabled?: boolean;
+        status?: string;
         error?: string;
         library?: {
+          revision?: number;
+          updatedAt?: string;
           favorites: string[];
+          favoriteTombstones?: Record<string, string>;
           playlists: CustomPlaylist[];
+          playlistTombstones?: Record<string, string>;
+          metadataOverrides?: SyncableLibraryState["metadataOverrides"];
+          focusProfiles?: SyncableLibraryState["focusProfiles"];
+          lastCheckpoint?: PlaybackCheckpoint | null;
+          listeningEvents?: SyncableLibraryState["listeningEvents"];
         } | null;
       };
+
       if (!res.ok) {
         if (data.cloudEnabled) {
           setCloudSyncEnabled(true);
-          setCloudSyncError(formatSyncError(data.error));
+          const msg = formatSyncError(data.error);
+          setCloudSyncError(msg);
+          setSyncStatus((prev) => ({
+            ...prev,
+            state: "failed",
+            pendingCount: pendingOps.length,
+            errorMessage:
+              data.status === "corrupt"
+                ? "Cloud file appears corrupted. Automatic overwrite blocked for safety."
+                : msg,
+          }));
         }
         return;
       }
+
       const enabled = Boolean(data.cloudEnabled);
       setCloudSyncEnabled(enabled);
-      if (enabled) {
-        setCloudSyncError("");
-        lastCloudSyncAtRef.current = Date.now();
-        if (data.library) {
-          setFavorites(data.library.favorites);
-          saveFavorites(data.library.favorites);
-          setPlaylists(data.library.playlists);
-          savePlaylists(data.library.playlists);
-        } else {
-          // Seed Drive JSON with existing local playlists/favorites on first run
-          const localFavs = loadFavorites();
-          const localPls = loadPlaylists();
-          const seedRes = await fetch("/api/library", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              favorites: localFavs,
-              playlists: localPls,
-            }),
-          });
-          if (!seedRes.ok) {
-            const seedData = (await seedRes.json().catch(() => ({}))) as {
-              error?: string;
-            };
-            setCloudSyncError(formatSyncError(seedData.error));
+      if (!enabled) {
+        setSyncStatus({
+          state: "not_configured",
+          lastSyncedAt: null,
+          pendingCount: 0,
+          revision: 0,
+          errorMessage: null,
+          conflicts: [],
+        });
+        return;
+      }
+
+      const localCheckpoint = await loadLocalPlaybackCheckpoint().catch(() => null);
+      const localEvents = await listPersistedListeningEvents().catch(() => []);
+      const localState: SyncableLibraryState = {
+        revision: syncedRevisionRef.current,
+        updatedAt: new Date().toISOString(),
+        favorites: favoritesRef.current,
+        favoriteTombstones: tombstonesRef.current.favorites,
+        playlists: playlistsRef.current,
+        playlistTombstones: tombstonesRef.current.playlists,
+        metadataOverrides: metadataOverridesRef.current,
+        focusProfiles: focusProfilesRef.current,
+        lastCheckpoint: localCheckpoint,
+        listeningEvents: localEvents.slice(-200),
+      };
+
+      let stateToPush: SyncableLibraryState = localState;
+      let expectedRevision = 0;
+      let detectedConflicts: SyncConflictItem[] = [];
+      let needsPush = pendingOps.length > 0 || Boolean(opts?.forcePush);
+
+      if (data.library) {
+        const remoteState: SyncableLibraryState = {
+          revision:
+            typeof data.library.revision === "number" ? data.library.revision : 1,
+          updatedAt: data.library.updatedAt || new Date().toISOString(),
+          favorites: data.library.favorites || [],
+          favoriteTombstones: data.library.favoriteTombstones || {},
+          playlists: data.library.playlists || [],
+          playlistTombstones: data.library.playlistTombstones || {},
+          metadataOverrides: data.library.metadataOverrides || [],
+          focusProfiles: data.library.focusProfiles || [],
+          lastCheckpoint: data.library.lastCheckpoint ?? null,
+          listeningEvents: data.library.listeningEvents || [],
+        };
+        expectedRevision = remoteState.revision;
+
+        const mergedResult = mergeSyncStates(localState, remoteState, {
+          localDeviceId: getOrCreateDeviceId(),
+          isCurrentlyPlaying: isPlayingRef.current,
+        });
+        stateToPush = mergedResult.merged;
+        detectedConflicts = mergedResult.conflicts;
+
+        // Apply merged state locally without losing local edits
+        setFavorites(stateToPush.favorites);
+        saveFavorites(stateToPush.favorites);
+        setPlaylists(stateToPush.playlists);
+        savePlaylists(stateToPush.playlists);
+        if (stateToPush.metadataOverrides.length > 0) {
+          setMetadataOverrides(stateToPush.metadataOverrides);
+        }
+        if (stateToPush.focusProfiles.length > 0) {
+          setFocusProfiles(stateToPush.focusProfiles);
+          void saveFocusProfiles(stateToPush.focusProfiles).catch(() => {});
+        }
+        tombstonesRef.current = {
+          favorites: stateToPush.favoriteTombstones,
+          playlists: stateToPush.playlistTombstones,
+        };
+        saveStoredTombstones(tombstonesRef.current);
+
+        // Offer newer checkpoint from another device (FR-01) without interrupting active playback
+        if (
+          mergedResult.remoteCheckpointOffer &&
+          !isPlayingRef.current &&
+          resumeEnabledRef.current
+        ) {
+          const resolvedRemote = resolveCheckpointAgainstLibrary(
+            mergedResult.remoteCheckpointOffer,
+            tracksRef.current
+          );
+          if (resolvedRemote) {
+            pendingResumeTimeRef.current =
+              resolvedRemote.positionSec > 0 ? resolvedRemote.positionSec : null;
+            setContinueBanner({
+              track: resolvedRemote.track,
+              positionSec: resolvedRemote.positionSec,
+              queueCount: resolvedRemote.queue.length,
+              sourceLabel:
+                mergedResult.remoteCheckpointOffer.deviceLabel || "Another device",
+            });
           }
         }
-        cloudHydratedRef.current = true;
+
+        // Only push if local outbox had pending edits or forcePush requested
+        if (!needsPush) {
+          syncedRevisionRef.current = remoteState.revision;
+          saveLastSyncedRevision(remoteState.revision);
+        }
+      } else {
+        // Remote library file doesn't exist yet: seed safely if user has local data or pending edits
+        needsPush =
+          localState.favorites.length > 0 ||
+          localState.playlists.length > 0 ||
+          pendingOps.length > 0 ||
+          Boolean(opts?.forcePush);
       }
+
+      if (needsPush) {
+        const putRes = await fetch("/api/library", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            expectedRevision: data.library ? expectedRevision : undefined,
+            favorites: stateToPush.favorites,
+            favoriteTombstones: stateToPush.favoriteTombstones,
+            playlists: stateToPush.playlists,
+            playlistTombstones: stateToPush.playlistTombstones,
+            metadataOverrides: stateToPush.metadataOverrides,
+            focusProfiles: stateToPush.focusProfiles,
+            lastCheckpoint: stateToPush.lastCheckpoint,
+            listeningEvents: stateToPush.listeningEvents,
+          }),
+        });
+        const putData = (await putRes.json().catch(() => ({}))) as {
+          saved?: boolean;
+          revision?: number;
+          updatedAt?: string;
+          conflict?: boolean;
+          error?: string;
+        };
+
+        if (putRes.status === 409 && putData.conflict) {
+          // Concurrent remote write occurred between GET and PUT: retry merge once after brief delay
+          syncRetryCountRef.current += 1;
+          const delay = computeSyncBackoffMs(syncRetryCountRef.current);
+          syncRetryTimerRef.current = setTimeout(() => {
+            void syncWithCloudRef.current({ forcePush: true });
+          }, Math.min(delay, 2500));
+          setSyncStatus((prev) => ({
+            ...prev,
+            state: "syncing",
+            pendingCount: pendingOps.length,
+          }));
+          return;
+        }
+
+        if (!putRes.ok || !putData.saved) {
+          const msg = formatSyncError(putData.error);
+          setCloudSyncError(msg);
+          syncRetryCountRef.current += 1;
+          const delay = computeSyncBackoffMs(syncRetryCountRef.current);
+          syncRetryTimerRef.current = setTimeout(() => {
+            void syncWithCloudRef.current({ forcePush: true });
+          }, delay);
+          setSyncStatus((prev) => ({
+            ...prev,
+            state: "failed",
+            pendingCount: pendingOps.length,
+            errorMessage: msg,
+          }));
+          return;
+        }
+
+        const newRev =
+          typeof putData.revision === "number"
+            ? putData.revision
+            : expectedRevision + 1;
+        syncedRevisionRef.current = newRev;
+        saveLastSyncedRevision(newRev);
+        await clearOutboxOperations(pendingOps.map((op) => op.opId));
+      }
+
+      cloudHydratedRef.current = true;
+      syncRetryCountRef.current = 0;
+      setCloudSyncError("");
+      lastCloudSyncAtRef.current = Date.now();
+      const remainingOps = await listPendingOutboxOperations();
+      setSyncStatus({
+        state: detectedConflicts.length > 0 ? "conflict" : "synced",
+        lastSyncedAt: new Date().toISOString(),
+        pendingCount: remainingOps.length,
+        revision: syncedRevisionRef.current,
+        errorMessage: null,
+        conflicts: detectedConflicts,
+      });
     } catch {
-      // Fall back silently to localStorage
+      const offlineNow = typeof navigator !== "undefined" && !navigator.onLine;
+      const opsNow = await listPendingOutboxOperations();
+      if (!offlineNow) {
+        syncRetryCountRef.current += 1;
+        const delay = computeSyncBackoffMs(syncRetryCountRef.current);
+        syncRetryTimerRef.current = setTimeout(() => {
+          void syncWithCloudRef.current({ forcePush: opsNow.length > 0 });
+        }, delay);
+      }
+      setCloudSyncError(
+        offlineNow ? "" : "Network error while syncing with Google Drive"
+      );
+      setSyncStatus((prev) => ({
+        ...prev,
+        state: offlineNow ? "pending_offline" : "failed",
+        pendingCount: opsNow.length,
+        errorMessage: offlineNow
+          ? null
+          : "Network error while syncing. Will retry automatically.",
+      }));
+    } finally {
+      syncInFlightRef.current = false;
     }
   }, []);
+
+  useEffect(() => {
+    syncWithCloudRef.current = syncWithCloud;
+  }, [syncWithCloud]);
+
+  const scheduleCloudSync = useCallback(
+    (
+      domain: "favorites" | "playlists" | "metadataOverrides" | "focusProfiles",
+      entityId: string,
+      action: "upsert" | "delete"
+    ) => {
+      void enqueueSyncOperation({
+        deviceId: getOrCreateDeviceId(),
+        domain,
+        entityId,
+        action,
+        baseRevision: syncedRevisionRef.current,
+      }).then(async () => {
+        const ops = await listPendingOutboxOperations();
+        const offlineNow = typeof navigator !== "undefined" && !navigator.onLine;
+        setSyncStatus((prev) => ({
+          ...prev,
+          pendingCount: ops.length,
+          state:
+            prev.state === "not_configured"
+              ? "not_configured"
+              : offlineNow
+              ? "pending_offline"
+              : prev.state,
+        }));
+      });
+
+      if (!cloudSyncEnabled) return;
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => {
+        saveTimerRef.current = null;
+        void syncWithCloud({ forcePush: true });
+      }, 650);
+    },
+    [cloudSyncEnabled, syncWithCloud]
+  );
+
+  const loadCloudLibrary = useCallback(async () => {
+    await syncWithCloud();
+  }, [syncWithCloud]);
+
+  const handleResolveSyncConflict = useCallback(
+    (
+      conflict: SyncConflictItem,
+      choice: "keep_local" | "keep_remote" | "keep_both"
+    ) => {
+      const resolved = applyConflictResolution(
+        playlistsRef.current,
+        tombstonesRef.current.playlists,
+        conflict,
+        choice
+      );
+      setPlaylists(resolved.playlists);
+      savePlaylists(resolved.playlists);
+      tombstonesRef.current = {
+        ...tombstonesRef.current,
+        playlists: resolved.tombstones,
+      };
+      saveStoredTombstones(tombstonesRef.current);
+      setSyncStatus((prev) => {
+        const nextConflicts = prev.conflicts.filter(
+          (c) => c.conflictId !== conflict.conflictId
+        );
+        return {
+          ...prev,
+          conflicts: nextConflicts,
+          state: nextConflicts.length > 0 ? "conflict" : "syncing",
+        };
+      });
+      scheduleCloudSync("playlists", conflict.entityId, "upsert");
+    },
+    [scheduleCloudSync]
+  );
 
   useEffect(() => {
     if (unlocked) {
@@ -440,18 +998,39 @@ export function TideApp() {
     }
   }, [unlocked, syncDriveTracks, loadCloudLibrary]);
 
-  // Auto-sync playlists & favorites when returning to the app on another device
+  // Auto-sync playlists & favorites when returning to the app or regaining connectivity
   useEffect(() => {
     if (!unlocked) return;
     const onVisibility = () => {
       if (document.visibilityState !== "visible") return;
       if (saveTimerRef.current) return;
       if (Date.now() - lastCloudSyncAtRef.current < 10000) return;
-      void loadCloudLibrary();
+      void syncWithCloud();
+    };
+    const onOnline = () => {
+      void syncWithCloud({ forcePush: true });
+    };
+    const onOffline = () => {
+      void listPendingOutboxOperations().then((ops) => {
+        setSyncStatus((prev) => ({
+          ...prev,
+          pendingCount: ops.length,
+          state:
+            prev.state === "not_configured"
+              ? "not_configured"
+              : "pending_offline",
+        }));
+      });
     };
     document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [unlocked, loadCloudLibrary]);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, [unlocked, syncWithCloud]);
 
   // Keep <audio> element volume & playback speed synced
   useEffect(() => {
@@ -494,24 +1073,36 @@ export function TideApp() {
   }, [sleepRemainingSec]);
 
   // Derived track filtering
+  // Phase 5 (FR-10): Non-destructive track metadata overrides (user override > Drive filename)
+  const effectiveTracks: EffectiveTrack[] = useMemo(() => {
+    const overrideMap = new Map(
+      metadataOverrides.map((ov) => [ov.trackId, ov])
+    );
+    return tracks.map((t) => resolveEffectiveTrack(t, overrideMap.get(t.id)));
+  }, [tracks, metadataOverrides]);
+
+  const effectiveTrackMap = useMemo(
+    () => new Map(effectiveTracks.map((t) => [t.id, t])),
+    [effectiveTracks]
+  );
+
   const getTracksForFilter = useCallback(
-    (filterId: string): DriveTrack[] => {
-      if (filterId === "all") return tracks;
+    (filterId: string): EffectiveTrack[] => {
+      if (filterId === "all") return effectiveTracks;
       if (filterId === "fav") {
         const favSet = new Set(favorites);
-        return tracks.filter((t) => favSet.has(t.id));
+        return effectiveTracks.filter((t) => favSet.has(t.id));
       }
       if (filterId === "recent") {
-        const byId = new Map(tracks.map((t) => [t.id, t]));
-        const ordered: DriveTrack[] = [];
+        const ordered: EffectiveTrack[] = [];
         for (const id of listeningStats.recentIds) {
-          const match = byId.get(id);
+          const match = effectiveTrackMap.get(id);
           if (match) ordered.push(match);
         }
         return ordered;
       }
       if (filterId === "most") {
-        return tracks
+        return effectiveTracks
           .filter((t) => (listeningStats.playCounts[t.id] || 0) > 0)
           .sort(
             (a, b) =>
@@ -520,16 +1111,15 @@ export function TideApp() {
           );
       }
       const pl = playlists.find((p) => p.id === filterId);
-      if (!pl) return tracks;
-      const byId = new Map(tracks.map((t) => [t.id, t]));
-      const ordered: DriveTrack[] = [];
+      if (!pl) return effectiveTracks;
+      const ordered: EffectiveTrack[] = [];
       for (const id of pl.trackIds) {
-        const match = byId.get(id);
+        const match = effectiveTrackMap.get(id);
         if (match) ordered.push(match);
       }
       return ordered;
     },
-    [tracks, favorites, playlists, listeningStats]
+    [effectiveTracks, effectiveTrackMap, favorites, playlists, listeningStats]
   );
 
   const isCustomPlaylistView = useMemo(
@@ -542,7 +1132,7 @@ export function TideApp() {
     sortMode === "custom" && !isCustomPlaylistView ? "recent" : sortMode;
 
   const visibleTracks = useMemo(() => {
-    const base = artistFilter ? tracks : getTracksForFilter(activeFilter);
+    const base = artistFilter ? effectiveTracks : getTracksForFilter(activeFilter);
     const artistNorm = artistFilter ? artistFilter.trim().toLowerCase() : "";
     const afterArtist = artistNorm
       ? base.filter((t) => t.artist.trim().toLowerCase() === artistNorm)
@@ -592,7 +1182,7 @@ export function TideApp() {
     return filtered;
   }, [
     getTracksForFilter,
-    tracks,
+    effectiveTracks,
     activeFilter,
     artistFilter,
     offlineOnly,
@@ -685,20 +1275,65 @@ export function TideApp() {
 
   const persistPlaybackProgress = useCallback(
     (track: DriveTrack | null, time: number, force = false) => {
-      if (!track) return;
-      if (!force && Math.abs(time - lastSavedTimeRef.current) < 3) return;
+      if (!track || !resumeEnabled) return;
+      // Checkpoint every 10 seconds while playing, or immediately on pause/seek/track-change/hide
+      if (!force && Math.abs(time - lastSavedTimeRef.current) < 10) return;
       lastSavedTimeRef.current = time;
+      const safeTime = Math.max(0, Math.floor(time));
+
+      // Keep v1 localStorage key updated for safe backward compatibility
       saveLastPlayed({
         trackId: track.id,
-        time: Math.max(0, Math.floor(time)),
+        time: safeTime,
         filter: activeFilter,
         savedAt: Date.now(),
       });
+
+      const queueSnapshot = (activeQueue.length > 0 ? activeQueue : [track]).slice(0, 200);
+      const queueItems = createQueueItems(queueSnapshot);
+      const curItem = queueItems.find((q) => q.trackId === track.id) || queueItems[0] || null;
+
+      checkpointRevisionRef.current += 1;
+      const checkpoint: PlaybackCheckpoint = {
+        deviceId: getOrCreateDeviceId(),
+        deviceLabel: getDeviceLabel(),
+        trackId: track.id,
+        positionSec: safeTime,
+        sourceContext: activeFilter,
+        queue: queueItems,
+        currentQueueItemId: curItem?.queueItemId ?? null,
+        shuffleEnabled: isShuffle,
+        shuffleMode,
+        shuffleSeed: shuffleSeedRef.current,
+        playedInCycleIds: playedInCycleRef.current.slice(-200),
+        repeatMode: isRepeat ? "one" : "off",
+        playbackRate,
+        updatedAt: new Date().toISOString(),
+        revision: checkpointRevisionRef.current,
+      };
+      void savePlaybackCheckpoint(checkpoint).catch(() => {});
     },
-    [activeFilter]
+    [
+      resumeEnabled,
+      activeFilter,
+      activeQueue,
+      isShuffle,
+      shuffleMode,
+      isRepeat,
+      playbackRate,
+    ]
   );
 
   const resolveAudioSrc = useCallback(async (track: DriveTrack): Promise<string> => {
+    const preloadedUrl = gaplessPreloaderRef.current?.consumeIfMatches(track.id);
+    if (preloadedUrl) {
+      if (activeBlobUrlRef.current && activeBlobUrlRef.current !== preloadedUrl) {
+        URL.revokeObjectURL(activeBlobUrlRef.current);
+      }
+      activeBlobUrlRef.current = preloadedUrl.startsWith("blob:") ? preloadedUrl : null;
+      return preloadedUrl;
+    }
+
     const cachedUrl = await getOfflineTrackBlobUrl(track.id);
     if (activeBlobUrlRef.current) {
       URL.revokeObjectURL(activeBlobUrlRef.current);
@@ -711,31 +1346,93 @@ export function TideApp() {
     return `/api/stream/${encodeURIComponent(track.id)}`;
   }, []);
 
-  // Restore last played track & timestamp once Drive tracks finish loading
+  // Smart Resume (FR-01): restore full v2 session checkpoint (with v1 fallback) once Drive tracks load
   useEffect(() => {
     if (!unlocked || tracks.length === 0 || restoredLastPlayedRef.current) return;
     restoredLastPlayedRef.current = true;
-    if (currentTrack) return;
+    if (currentTrack || !resumeEnabled) return;
 
-    const saved = loadLastPlayed();
-    if (!saved) return;
-    const matched = tracks.find((t) => t.id === saved.trackId);
-    if (!matched) return;
+    void (async () => {
+      const checkpoint = await loadLocalPlaybackCheckpoint();
+      if (checkpoint) {
+        const resolved = resolveCheckpointAgainstLibrary(checkpoint, tracks);
+        if (!resolved || !resolved.track) return;
 
-    const resumeSec = saved.time > 0 ? saved.time : 0;
-    setCurrentTrack(matched);
-    setCurrentTime(resumeSec);
-    pendingResumeTimeRef.current = resumeSec > 0 ? resumeSec : null;
+        if (resolved.queue.length > 0) {
+          setActiveQueue(resolved.queue);
+        }
+        setIsShuffle(checkpoint.shuffleEnabled);
+        setShuffleMode(checkpoint.shuffleMode);
+        setIsRepeat(checkpoint.repeatMode === "one");
+        if (checkpoint.playbackRate >= 0.75 && checkpoint.playbackRate <= 1.5) {
+          setPlaybackRate(checkpoint.playbackRate);
+        }
+        shuffleSeedRef.current = checkpoint.shuffleSeed || shuffleSeedRef.current;
+        playedInCycleRef.current = checkpoint.playedInCycleIds || [];
+        checkpointRevisionRef.current = checkpoint.revision || 1;
 
-    void resolveAudioSrc(matched).then((src) => {
+        const resumeSec = Math.max(0, checkpoint.positionSec || 0);
+        setCurrentTrack(resolved.track);
+        setCurrentTime(resumeSec);
+        pendingResumeTimeRef.current = resumeSec > 0 ? resumeSec : null;
+        setContinueBanner({
+          track: resolved.track,
+          positionSec: resumeSec,
+          queueCount: resolved.queue.length,
+        });
+
+        const src = await resolveAudioSrc(resolved.track);
+        if (audioRef.current) {
+          audioRef.current.src = src;
+          audioRef.current.playbackRate = checkpoint.playbackRate || 1;
+          audioRef.current.load();
+          if (autoResumePlayback) {
+            audioRef.current
+              .play()
+              .then(() => {
+                setIsPlaying(true);
+                setContinueBanner(null);
+              })
+              .catch(() => {
+                // Autoplay blocked by browser: keep paused with Continue Listening card ready
+              });
+          }
+        }
+        return;
+      }
+
+      // Legacy v1 fallback if IndexedDB has no checkpoint yet
+      const saved = loadLastPlayed();
+      if (!saved) return;
+      const matched = tracks.find((t) => t.id === saved.trackId);
+      if (!matched) return;
+
+      const resumeSec = saved.time > 0 ? saved.time : 0;
+      setCurrentTrack(matched);
+      setCurrentTime(resumeSec);
+      pendingResumeTimeRef.current = resumeSec > 0 ? resumeSec : null;
+      setContinueBanner({
+        track: matched,
+        positionSec: resumeSec,
+        queueCount: tracks.length,
+      });
+
+      const src = await resolveAudioSrc(matched);
       if (audioRef.current) {
         audioRef.current.src = src;
         audioRef.current.load();
       }
-    });
-  }, [unlocked, tracks, currentTrack, resolveAudioSrc]);
+    })();
+  }, [
+    unlocked,
+    tracks,
+    currentTrack,
+    resumeEnabled,
+    autoResumePlayback,
+    resolveAudioSrc,
+  ]);
 
-  // Save exact timestamp right before tab closes or hides
+  // Save exact checkpoint right before tab closes, hides, or switches visibility
   useEffect(() => {
     const flush = () => {
       const audio = audioRef.current;
@@ -743,11 +1440,16 @@ export function TideApp() {
         persistPlaybackProgress(currentTrack, audio.currentTime, true);
       }
     };
+    const onVis = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
     window.addEventListener("pagehide", flush);
     window.addEventListener("beforeunload", flush);
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       window.removeEventListener("pagehide", flush);
       window.removeEventListener("beforeunload", flush);
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, [currentTrack, persistPlaybackProgress]);
 
@@ -771,10 +1473,28 @@ export function TideApp() {
         clearTimeout(crossfadeTimerRef.current);
         crossfadeTimerRef.current = null;
       }
+      crossfaderRef.current?.cancel(audioRef.current, volume);
       crossfadeTriggeredForRef.current = "";
       lastAudioSecRef.current = 0;
       setLoopA(null);
       setLoopB(null);
+      setContinueBanner(null);
+
+      // Finalize previous track's ListeningEvent (FR-21) before starting next track
+      const prevEvt = eventRecorderRef.current?.finalize("skipped");
+      if (prevEvt) {
+        void recordListeningEvent(prevEvt)
+          .then(() => listPersistedListeningEvents())
+          .then(setListeningEvents)
+          .catch(() => {});
+      }
+      eventRecorderRef.current?.startAttempt(track, activeFilter);
+      eventRecorderRef.current?.setPlaying(true, 0);
+
+      // Track cycle membership for Smart Shuffle (FR-09)
+      if (!playedInCycleRef.current.includes(track.id)) {
+        playedInCycleRef.current = [...playedInCycleRef.current, track.id];
+      }
 
       // Record listening stats (play count + recently played)
       setListeningStats((prev) => {
@@ -826,6 +1546,7 @@ export function TideApp() {
     },
     [
       activeQueue.length,
+      activeFilter,
       visibleTracks,
       tracks,
       persistPlaybackProgress,
@@ -850,72 +1571,74 @@ export function TideApp() {
     ambientEngine.setVolume(nextVol);
   }, []);
 
+  const handleToggleTrackOffline = useCallback(
+    async (track: DriveTrack) => {
+      if (!offlineSupported) return;
+      const existing = downloadManager.getJobForTrack(track.id);
+      if (existing?.status === "completed") {
+        await downloadManager.removeLocalTrack(track.id);
+        setStatusMsg("Removed local offline copy");
+        setTimeout(() => setStatusMsg(""), 2200);
+        return;
+      }
+      if (existing?.status === "downloading" || existing?.status === "queued") {
+        downloadManager.cancelTrack(track.id);
+        setStatusMsg("Download canceled");
+        setTimeout(() => setStatusMsg(""), 2000);
+        return;
+      }
+      const res = downloadManager.enqueueTracks([track]);
+      if (res.quotaBlocked > 0) {
+        setStatusMsg("Offline storage soft limit reached (check Downloads)");
+      } else if (res.enqueued > 0) {
+        setStatusMsg(`Queued offline download: ${formatTrackTitle(track.title, cleanTitles)}`);
+      }
+      setTimeout(() => setStatusMsg(""), 2600);
+    },
+    [offlineSupported, cleanTitles]
+  );
+
   const handleToggleCurrentTrackOffline = useCallback(async () => {
-    if (!currentTrack || savingOfflineId) return;
-    const exists = offlineIds.includes(currentTrack.id);
+    if (!currentTrack) return;
     setSavingOfflineId(currentTrack.id);
     try {
-      if (exists) {
-        await removeTrackOffline(currentTrack.id);
-        setOfflineIds((prev) => prev.filter((id) => id !== currentTrack.id));
-        setStatusMsg("Removed offline copy");
-      } else {
-        setStatusMsg("Saving offline...");
-        await saveTrackOffline(currentTrack);
-        setOfflineIds((prev) =>
-          prev.includes(currentTrack.id) ? prev : [...prev, currentTrack.id]
-        );
-        setStatusMsg("Saved for offline playback");
-      }
-      setTimeout(() => setStatusMsg(""), 2400);
-    } catch {
-      setStatusMsg("Offline save failed");
-      setTimeout(() => setStatusMsg(""), 2600);
+      await handleToggleTrackOffline(currentTrack);
     } finally {
       setSavingOfflineId(null);
     }
-  }, [currentTrack, offlineIds, savingOfflineId]);
+  }, [currentTrack, handleToggleTrackOffline]);
+
+  const handleDownloadTrackBatch = useCallback(
+    (batch: DriveTrack[], label: string) => {
+      if (!offlineSupported || batch.length === 0) return;
+      const res = downloadManager.enqueueTracks(batch);
+      if (res.quotaBlocked > 0 && res.enqueued === 0) {
+        setStatusMsg("Offline storage soft limit reached (adjust limit in Downloads)");
+      } else if (res.enqueued === 0) {
+        setStatusMsg(`${label} already saved offline`);
+      } else {
+        setStatusMsg(
+          `Queued ${res.enqueued} track${res.enqueued === 1 ? "" : "s"} from ${label}`
+        );
+      }
+      setTimeout(() => setStatusMsg(""), 2800);
+    },
+    [offlineSupported]
+  );
 
   const handleSaveFavoritesOffline = useCallback(async () => {
-    if (savingOfflineBatch) return;
-    const favTracks = tracks.filter(
-      (t) => favorites.includes(t.id) && !offlineIds.includes(t.id)
-    );
+    const favTracks = tracks.filter((t) => favorites.includes(t.id));
     if (favTracks.length === 0) {
-      setStatusMsg("All favorites already saved");
+      setStatusMsg("No favorite tracks to save");
       setTimeout(() => setStatusMsg(""), 2200);
       return;
     }
-    setSavingOfflineBatch(true);
-    let savedCount = 0;
-    try {
-      for (let i = 0; i < favTracks.length; i += 1) {
-        const track = favTracks[i];
-        setStatusMsg(`Saving offline (${i + 1}/${favTracks.length})...`);
-        await saveTrackOffline(track);
-        savedCount += 1;
-        setOfflineIds((prev) =>
-          prev.includes(track.id) ? prev : [...prev, track.id]
-        );
-      }
-      setStatusMsg(`Saved ${savedCount} tracks offline`);
-      setTimeout(() => setStatusMsg(""), 2600);
-    } catch {
-      setStatusMsg(
-        savedCount > 0
-          ? `Saved ${savedCount}, some failed`
-          : "Offline save failed"
-      );
-      setTimeout(() => setStatusMsg(""), 2800);
-    } finally {
-      setSavingOfflineBatch(false);
-    }
-  }, [savingOfflineBatch, tracks, favorites, offlineIds]);
+    handleDownloadTrackBatch(favTracks, "Favorites");
+  }, [tracks, favorites, handleDownloadTrackBatch]);
 
   const handleClearOffline = useCallback(async () => {
-    await clearAllOfflineTracks();
-    setOfflineIds([]);
-    setStatusMsg("Cleared offline audio");
+    await downloadManager.clearAllLocalDownloads();
+    setStatusMsg("Cleared local offline audio copies");
     setTimeout(() => setStatusMsg(""), 2200);
   }, []);
 
@@ -923,6 +1646,7 @@ export function TideApp() {
     const audio = audioRef.current;
     if (!audio || !currentTrack) return;
     if (audio.paused) {
+      setContinueBanner(null);
       audioEngine.attach(audio);
       audioEngine.setPreset(eqPreset);
       audioEngine.resetGain();
@@ -931,6 +1655,10 @@ export function TideApp() {
         audio.src = `/api/stream/${encodeURIComponent(currentTrack.id)}`;
         audio.load();
       }
+      if (!eventRecorderRef.current?.hasActiveTrack()) {
+        eventRecorderRef.current?.startAttempt(currentTrack, activeFilter);
+      }
+      eventRecorderRef.current?.setPlaying(true, audio.currentTime);
       audio
         .play()
         .then(() => setIsPlaying(true))
@@ -938,9 +1666,10 @@ export function TideApp() {
     } else {
       audio.pause();
       setIsPlaying(false);
+      eventRecorderRef.current?.setPlaying(false, audio.currentTime);
       persistPlaybackProgress(currentTrack, audio.currentTime, true);
     }
-  }, [currentTrack, persistPlaybackProgress, eqPreset, playbackRate]);
+  }, [currentTrack, activeFilter, persistPlaybackProgress, eqPreset, playbackRate]);
 
   const queuePlayNext = useCallback(
     (track: DriveTrack) => {
@@ -989,6 +1718,37 @@ export function TideApp() {
     [currentTrack, visibleTracks, tracks, playTrack]
   );
 
+  const peekNextTrack = useCallback((): DriveTrack | null => {
+    const q = activeQueue.length > 0 ? activeQueue : tracks;
+    if (q.length === 0) return null;
+
+    for (const nextId of priorityNextIdsRef.current) {
+      if (!nextId || nextId === currentTrack?.id) continue;
+      const queuedTrack = q.find((t) => t.id === nextId);
+      if (queuedTrack) return queuedTrack;
+    }
+
+    if (isShuffle && q.length > 1) {
+      const picked = pickNextInShuffleCycle({
+        queue: q,
+        currentTrackId: currentTrack?.id ?? null,
+        playedInCycleIds: playedInCycleRef.current,
+        mode: shuffleMode,
+        seed: shuffleSeedRef.current,
+        favoriteIds: new Set(favorites),
+      });
+      return picked?.track ?? null;
+    }
+
+    const idx = q.findIndex((t) => t.id === currentTrack?.id);
+    return q[(idx + 1) % q.length] ?? null;
+  }, [activeQueue, tracks, isShuffle, currentTrack?.id, shuffleMode, favorites]);
+
+  // Invalidate gapless preload whenever queue, shuffle, or repeat rules change (FR-03)
+  useEffect(() => {
+    gaplessPreloaderRef.current?.clear();
+  }, [activeQueue, isShuffle, shuffleMode, isRepeat, gaplessEnabled, crossfadeSec]);
+
   const playNext = useCallback(() => {
     const q = activeQueue.length > 0 ? activeQueue : tracks;
     if (q.length === 0) return;
@@ -1004,15 +1764,26 @@ export function TideApp() {
     }
 
     if (isShuffle && q.length > 1) {
-      const others = q.filter((t) => t.id !== currentTrack?.id);
-      const randomTrack = others[Math.floor(Math.random() * others.length)] || q[0];
-      playTrack(randomTrack, q);
-      return;
+      const picked = pickNextInShuffleCycle({
+        queue: q,
+        currentTrackId: currentTrack?.id ?? null,
+        playedInCycleIds: playedInCycleRef.current,
+        mode: shuffleMode,
+        seed: shuffleSeedRef.current,
+        favoriteIds: new Set(favorites),
+      });
+      if (picked) {
+        shuffleSeedRef.current = picked.nextSeed;
+        playedInCycleRef.current = picked.nextPlayedInCycleIds;
+        playTrack(picked.track, q);
+        return;
+      }
     }
+
     const idx = q.findIndex((t) => t.id === currentTrack?.id);
     const next = q[(idx + 1) % q.length];
     playTrack(next, q);
-  }, [activeQueue, tracks, isShuffle, currentTrack?.id, playTrack]);
+  }, [activeQueue, tracks, isShuffle, shuffleMode, favorites, currentTrack?.id, playTrack]);
 
   const playPrev = useCallback(() => {
     const audio = audioRef.current;
@@ -1028,12 +1799,22 @@ export function TideApp() {
     playTrack(prev, q);
   }, [activeQueue, tracks, currentTrack?.id, playTrack]);
 
-  const handleSeek = useCallback((sec: number) => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.currentTime = sec;
-    setCurrentTime(sec);
-  }, []);
+  const handleSeek = useCallback(
+    (sec: number) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      crossfaderRef.current?.cancel(audio, volume);
+      crossfadeTriggeredForRef.current = "";
+      audio.currentTime = sec;
+      setCurrentTime(sec);
+      lastAudioSecRef.current = sec;
+      eventRecorderRef.current?.onSeek(sec);
+      if (currentTrack) {
+        persistPlaybackProgress(currentTrack, sec, true);
+      }
+    },
+    [currentTrack, persistPlaybackProgress, volume]
+  );
 
   const handleVolumeChange = useCallback((vol: number) => {
     setVolume(vol);
@@ -1123,20 +1904,62 @@ export function TideApp() {
     statsOpen,
   ]);
 
-  // Playlist & Favorites mutations
+  // Playlist & Favorites mutations (FR-26 tombstones + durable outbox)
   const toggleFavorite = useCallback(
     (trackId: string) => {
-      setFavorites((prev) => {
-        const next = prev.includes(trackId)
-          ? prev.filter((id) => id !== trackId)
-          : [...prev, trackId];
-        saveFavorites(next);
-        pushLibraryToCloud(next, playlists);
-        return next;
-      });
+      const wasFav = favoritesRef.current.includes(trackId);
+      const next = wasFav
+        ? favoritesRef.current.filter((id) => id !== trackId)
+        : [...favoritesRef.current, trackId];
+      setFavorites(next);
+      saveFavorites(next);
+
+      if (wasFav) {
+        tombstonesRef.current = {
+          ...tombstonesRef.current,
+          favorites: {
+            ...tombstonesRef.current.favorites,
+            [trackId]: new Date().toISOString(),
+          },
+        };
+      } else {
+        const nextFavTombs = { ...tombstonesRef.current.favorites };
+        delete nextFavTombs[trackId];
+        tombstonesRef.current = {
+          ...tombstonesRef.current,
+          favorites: nextFavTombs,
+        };
+        if (downloadManager.getSnapshot().autoDownloadFavorites) {
+          const match = tracksRef.current.find((t) => t.id === trackId);
+          if (match) downloadManager.enqueueTracks([match]);
+        }
+      }
+      saveStoredTombstones(tombstonesRef.current);
+      scheduleCloudSync("favorites", trackId, wasFav ? "delete" : "upsert");
     },
-    [playlists, pushLibraryToCloud]
+    [scheduleCloudSync]
   );
+
+  const activeFocusCountdown = useMemo(() => {
+    if (
+      focusSession.phase === "idle" ||
+      focusSession.phase === "completed"
+    ) {
+      return null;
+    }
+    const ms = getFocusDisplayMs(focusSession, focusNowMs || 0);
+    const totalSec = Math.max(0, Math.ceil(ms / 1000));
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    if (hrs > 0) {
+      return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(
+        2,
+        "0"
+      )}`;
+    }
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }, [focusSession, focusNowMs]);
 
   // Bridge live player state & commands to BetiMusic Windows Desktop Floating Island
   useEffect(() => {
@@ -1170,6 +1993,7 @@ export function TideApp() {
       offlineSupported,
       isTrackOffline: Boolean(currentTrack && offlineIds.includes(currentTrack.id)),
       isSavingOffline: Boolean(currentTrack && savingOfflineId === currentTrack.id),
+      focusCountdown: activeFocusCountdown,
     });
   }, [
     unlocked,
@@ -1190,6 +2014,7 @@ export function TideApp() {
     offlineSupported,
     offlineIds,
     savingOfflineId,
+    activeFocusCountdown,
   ]);
 
   useEffect(() => {
@@ -1197,7 +2022,8 @@ export function TideApp() {
     if (!bridge) return;
 
     const unsubCmd = bridge.onCommand((cmd) => {
-      switch (cmd?.type) {
+      if (!isAllowedDesktopCommand(cmd)) return;
+      switch (cmd.type) {
         case "togglePlay":
           togglePlay();
           break;
@@ -1212,6 +2038,28 @@ export function TideApp() {
           break;
         case "setVolume":
           if (typeof cmd.payload === "number") handleVolumeChange(cmd.payload);
+          break;
+        case "volumeUp":
+          handleVolumeChange(Math.min(1, Number((volume + 0.08).toFixed(2))));
+          break;
+        case "volumeDown":
+          handleVolumeChange(Math.max(0, Number((volume - 0.08).toFixed(2))));
+          break;
+        case "powerSuspend":
+          if (audioRef.current && currentTrack) {
+            persistPlaybackProgress(
+              currentTrack,
+              audioRef.current.currentTime,
+              true
+            );
+            if (!audioRef.current.paused) {
+              audioRef.current.pause();
+              setIsPlaying(false);
+            }
+          }
+          break;
+        case "powerResume":
+          setFocusNowMs(Date.now());
           break;
         case "toggleShuffle":
           setIsShuffle((v) => !v);
@@ -1293,6 +2141,8 @@ export function TideApp() {
     activeQueue,
     tracks,
     playTrack,
+    volume,
+    persistPlaybackProgress,
   ]);
 
   const handleSavePlaylist = (
@@ -1301,43 +2151,59 @@ export function TideApp() {
     existingId?: string,
     coverImage?: string
   ) => {
+    const nowIso = new Date().toISOString();
+    const targetId = existingId || `pl-${Date.now().toString(36)}`;
     setPlaylists((prev) => {
       let next: CustomPlaylist[];
       if (existingId) {
         next = prev.map((p) =>
           p.id === existingId
-            ? { ...p, name, theme: jacketTheme, coverImage }
+            ? { ...p, name, theme: jacketTheme, coverImage, updatedAt: nowIso }
             : p
         );
       } else {
         const newPl: CustomPlaylist = {
-          id: `pl-${Date.now().toString(36)}`,
+          id: targetId,
           name,
           theme: jacketTheme,
           trackIds: [],
           coverImage,
-          createdAt: new Date().toISOString(),
+          createdAt: nowIso,
+          updatedAt: nowIso,
         };
         next = [...prev, newPl];
       }
       savePlaylists(next);
-      pushLibraryToCloud(favorites, next);
       return next;
     });
+    const nextPlTombs = { ...tombstonesRef.current.playlists };
+    delete nextPlTombs[targetId];
+    tombstonesRef.current = { ...tombstonesRef.current, playlists: nextPlTombs };
+    saveStoredTombstones(tombstonesRef.current);
+    scheduleCloudSync("playlists", targetId, "upsert");
   };
 
   const handleDeletePlaylist = (id: string) => {
     setPlaylists((prev) => {
       const next = prev.filter((p) => p.id !== id);
       savePlaylists(next);
-      pushLibraryToCloud(favorites, next);
       return next;
     });
+    tombstonesRef.current = {
+      ...tombstonesRef.current,
+      playlists: {
+        ...tombstonesRef.current.playlists,
+        [id]: new Date().toISOString(),
+      },
+    };
+    saveStoredTombstones(tombstonesRef.current);
+    scheduleCloudSync("playlists", id, "delete");
     if (expandedPlaylistId === id) setExpandedPlaylistId(null);
     if (activeFilter === id) setActiveFilter("all");
   };
 
   const toggleTrackInPlaylist = (playlistId: string, trackId: string) => {
+    const nowIso = new Date().toISOString();
     setPlaylists((prev) => {
       const next = prev.map((p) => {
         if (p.id !== playlistId) return p;
@@ -1347,12 +2213,13 @@ export function TideApp() {
           trackIds: exists
             ? p.trackIds.filter((id) => id !== trackId)
             : [...p.trackIds, trackId],
+          updatedAt: nowIso,
         };
       });
       savePlaylists(next);
-      pushLibraryToCloud(favorites, next);
       return next;
     });
+    scheduleCloudSync("playlists", playlistId, "upsert");
   };
 
   const handleSelectTheme = (next: PageThemeKey) => {
@@ -1376,9 +2243,336 @@ export function TideApp() {
     audioEngine.setPreset(preset);
   };
 
+  // Phase 3 (FR-02): Apply cached LUFS Volume Normalization gain whenever track or toggle changes
+  useEffect(() => {
+    let active = true;
+    if (!normalizeVolume || !currentTrack) {
+      audioEngine.setNormalizationGain(1);
+      setNormalizationStatus(
+        normalizeVolume ? "Ready · play a track to balance loudness" : ""
+      );
+      return;
+    }
+    const sourceVersion = getTrackSourceVersion(currentTrack);
+    void getCachedLoudness(currentTrack.id, sourceVersion).then((rec) => {
+      if (!active) return;
+      if (rec && rec.status === "analyzed" && rec.integratedLufs !== null) {
+        const { linearGain, appliedDb } = computeNormalizationLinearGain(
+          true,
+          rec
+        );
+        audioEngine.setNormalizationGain(linearGain);
+        const sign = appliedDb >= 0 ? "+" : "";
+        setNormalizationStatus(
+          `${rec.integratedLufs.toFixed(1)} LUFS · ${sign}${appliedDb.toFixed(1)} dB applied`
+        );
+      } else {
+        audioEngine.setNormalizationGain(1);
+        setNormalizationStatus("Not analyzed yet · tap Analyze below");
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [normalizeVolume, currentTrack]);
+
+  // Phase 3 (FR-06): Apply saved Audio Output device once <audio> is mounted
+  useEffect(() => {
+    if (!audioOutputSupported || !selectedOutputId || !audioRef.current) return;
+    void applyAudioOutputToElements([audioRef.current], selectedOutputId).then(
+      (res) => {
+        if (res.fallbackToDefault) {
+          setSelectedOutputId("");
+          if (res.error) {
+            setStatusMsg(res.error);
+            setTimeout(() => setStatusMsg(""), 3000);
+          }
+        } else {
+          void audioEngine.setOutputSinkId(selectedOutputId);
+        }
+      }
+    );
+  }, [audioOutputSupported, selectedOutputId, unlocked]);
+
+  // Phase 6 (FR-17): Deadline-based Focus Mode 2.0 timer (survives minimize/sleep without drift)
+  const executeFocusEndAction = useCallback(
+    (action: FocusEndAction) => {
+      if (action === "fade_out") {
+        audioEngine.fadeTo(0.02, 2.5);
+        setTimeout(() => {
+          if (audioRef.current) audioRef.current.pause();
+          audioEngine.resetGain();
+          setIsPlaying(false);
+          setAmbientMode("off");
+          ambientEngine.setMode("off");
+        }, 2500);
+      } else if (action === "pause" || action === "pause_music") {
+        if (audioRef.current) audioRef.current.pause();
+        setIsPlaying(false);
+      } else if (action === "stop_ambient") {
+        setAmbientMode("off");
+        ambientEngine.setMode("off");
+      } else if (action === "stop_all") {
+        if (audioRef.current) audioRef.current.pause();
+        setIsPlaying(false);
+        setAmbientMode("off");
+        ambientEngine.setMode("off");
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    const active =
+      focusSession.phase !== "idle" &&
+      focusSession.phase !== "completed" &&
+      !focusSession.paused;
+    if (!active) return;
+
+    const tick = () => {
+      const now = Date.now();
+      setFocusNowMs(now);
+      setFocusSession((prev) => {
+        const res = evaluateFocusTick(prev, now);
+        if (res.phaseEnded) {
+          saveActiveFocusSession(res.nextState);
+          if (res.triggerEndAction) {
+            executeFocusEndAction(prev.endAction);
+            setStatusMsg("Focus session phase completed");
+            setTimeout(() => setStatusMsg(""), 3500);
+          }
+          return res.nextState;
+        }
+        return prev;
+      });
+    };
+
+    const id = setInterval(tick, 1000);
+    const onVis = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [focusSession.phase, focusSession.paused, executeFocusEndAction]);
+
   const handleSelectCrossfade = (sec: number) => {
-    setCrossfadeSec(sec);
-    saveCrossfadeSec(sec);
+    const clamped = Math.max(0, Math.min(12, Math.round(sec)));
+    setCrossfadeSec(clamped);
+    saveCrossfadeSec(clamped);
+  };
+
+  const handleToggleCrossfadeAlbumException = () => {
+    setCrossfadeAlbumException((prev) => {
+      const next = !prev;
+      saveCrossfadeAlbumException(next);
+      return next;
+    });
+  };
+
+  const handleToggleNormalizeVolume = () => {
+    setNormalizeVolume((prev) => {
+      const next = !prev;
+      saveNormalizeVolumeEnabled(next);
+      if (!next) audioEngine.setNormalizationGain(1);
+      return next;
+    });
+  };
+
+  const handleAnalyzeCurrentTrack = async () => {
+    if (!currentTrack) return;
+    setNormalizationStatus("Analyzing loudness...");
+    const src = await resolveAudioSrc(currentTrack);
+    const sourceVersion = getTrackSourceVersion(currentTrack);
+    const rec = await analyzeTrackUrlLoudness(currentTrack.id, sourceVersion, src);
+    if (rec.status === "analyzed" && rec.integratedLufs !== null) {
+      const { linearGain, appliedDb } = computeNormalizationLinearGain(
+        normalizeVolume,
+        rec
+      );
+      audioEngine.setNormalizationGain(linearGain);
+      const sign = appliedDb >= 0 ? "+" : "";
+      setNormalizationStatus(
+        `${rec.integratedLufs.toFixed(1)} LUFS · ${sign}${appliedDb.toFixed(1)} dB applied`
+      );
+    } else {
+      setNormalizationStatus("Loudness analysis unavailable for this track");
+    }
+  };
+
+  const handleSelectAudioOutput = async (deviceId: string) => {
+    setSelectedOutputId(deviceId);
+    saveAudioOutputId(deviceId);
+    const elements: Array<HTMLMediaElement | null | undefined> = [
+      audioRef.current,
+      crossfaderRef.current?.getSecondaryElement(),
+    ];
+    const res = await applyAudioOutputToElements(elements, deviceId);
+    await audioEngine.setOutputSinkId(res.fallbackToDefault ? "" : deviceId);
+    if (res.fallbackToDefault) {
+      setSelectedOutputId("");
+      setStatusMsg(res.error || "Restored System Default audio output");
+    } else {
+      setStatusMsg(deviceId ? "Audio output updated" : "Using System Default output");
+    }
+    setTimeout(() => setStatusMsg(""), 2500);
+  };
+
+  const handleSaveMetadataOverride = async (
+    trackId: string,
+    patch: MetadataPatch
+  ) => {
+    const target = tracks.find((t) => t.id === trackId);
+    await saveMetadataOverride(
+      trackId,
+      patch,
+      target ? getTrackSourceVersion(target) : undefined
+    );
+    const nextAll = await loadAllMetadataOverrides();
+    setMetadataOverrides(nextAll);
+    scheduleCloudSync("metadataOverrides", trackId, "upsert");
+    setStatusMsg("Metadata override saved");
+    setTimeout(() => setStatusMsg(""), 2200);
+  };
+
+  const handleRestoreOriginalMetadata = async (trackId: string) => {
+    await restoreOriginalMetadata(trackId);
+    const nextAll = await loadAllMetadataOverrides();
+    setMetadataOverrides(nextAll);
+    scheduleCloudSync("metadataOverrides", trackId, "delete");
+    setStatusMsg("Restored original Drive metadata");
+    setTimeout(() => setStatusMsg(""), 2200);
+  };
+
+  const handleSaveSmartPlaylist = (name: string, trackIds: string[]) => {
+    const nowIso = new Date().toISOString();
+    const newPl: CustomPlaylist = {
+      id: `smart-${Date.now().toString(36)}`,
+      name,
+      theme: "coastal",
+      trackIds,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    setPlaylists((prev) => {
+      const next = [...prev, newPl];
+      savePlaylists(next);
+      return next;
+    });
+    scheduleCloudSync("playlists", newPl.id, "upsert");
+    setStatusMsg(`Saved "${name}" (${trackIds.length} tracks)`);
+    setTimeout(() => setStatusMsg(""), 2500);
+  };
+
+  const handleSelectFocusProfile = (profile: FocusProfile) => {
+    setActiveFocusProfileId(profile.id);
+    const nextSession = createIdleFocusSession(profile);
+    setFocusSession(nextSession);
+    saveActiveFocusSession(nextSession);
+    handleAmbientModeChange(profile.ambientMode);
+    handleVolumeChange(profile.musicVolume);
+    handleAmbientVolumeChange(profile.ambientVolume);
+    if (profile.playlistId) {
+      const list = getTracksForFilter(profile.playlistId);
+      if (list.length > 0) {
+        setActiveQueue(list);
+      }
+    }
+    setStatusMsg(`Applied Focus Profile: ${profile.name}`);
+    setTimeout(() => setStatusMsg(""), 2200);
+  };
+
+  const handleSaveFocusProfile = (profile: FocusProfile) => {
+    setFocusProfiles((prev) => {
+      const exists = prev.some((p) => p.id === profile.id);
+      const next = exists
+        ? prev.map((p) => (p.id === profile.id ? profile : p))
+        : [...prev, profile];
+      void saveFocusProfiles(next).catch(() => {});
+      return next;
+    });
+    setActiveFocusProfileId(profile.id);
+    scheduleCloudSync("focusProfiles", profile.id, "upsert");
+    setStatusMsg(`Saved profile "${profile.name}"`);
+    setTimeout(() => setStatusMsg(""), 2200);
+  };
+
+  const handleDeleteFocusProfile = (profileId: string) => {
+    setFocusProfiles((prev) => {
+      const next = prev.filter((p) => p.id !== profileId);
+      const fallback = next.length > 0 ? next : getDefaultFocusProfiles();
+      void saveFocusProfiles(fallback).catch(() => {});
+      if (activeFocusProfileId === profileId && fallback[0]) {
+        setActiveFocusProfileId(fallback[0].id);
+      }
+      return fallback;
+    });
+    scheduleCloudSync("focusProfiles", profileId, "delete");
+  };
+
+  const handleResetFocusProfiles = () => {
+    const defaults = getDefaultFocusProfiles();
+    setFocusProfiles(defaults);
+    void saveFocusProfiles(defaults).catch(() => {});
+    setActiveFocusProfileId(defaults[0].id);
+    setFocusSession(createIdleFocusSession(defaults[0]));
+    setStatusMsg("Restored default focus profiles");
+    setTimeout(() => setStatusMsg(""), 2200);
+  };
+
+  const handleStartFocusSession = () => {
+    const now = Date.now();
+    setFocusNowMs(now);
+    const started = startFocusSession(focusSession, now);
+    setFocusSession(started);
+    saveActiveFocusSession(started);
+    const profile = focusProfiles.find((p) => p.id === activeFocusProfileId);
+    if (profile?.playlistId && !isPlaying) {
+      const list = getTracksForFilter(profile.playlistId);
+      if (list.length > 0) {
+        playTrack(list[0], list);
+      }
+    }
+  };
+
+  const handleTogglePauseFocus = () => {
+    const now = Date.now();
+    setFocusNowMs(now);
+    const next = togglePauseFocusSession(focusSession, now);
+    setFocusSession(next);
+    saveActiveFocusSession(next);
+  };
+
+  const handleExtendFocus = (minutes: number) => {
+    const now = Date.now();
+    setFocusNowMs(now);
+    const next = extendFocusSession(focusSession, minutes, now);
+    setFocusSession(next);
+    saveActiveFocusSession(next);
+  };
+
+  const handleSkipFocusBreak = () => {
+    const now = Date.now();
+    setFocusNowMs(now);
+    const next = skipFocusBreak(focusSession, now);
+    setFocusSession(next);
+    saveActiveFocusSession(next);
+  };
+
+  const handleUpdateDesktopConfig = useCallback((patch: DesktopConfigPatch) => {
+    const clean = sanitizeDesktopConfigPatch(patch);
+    if (!clean) return;
+    getDesktopBridge()?.updateDesktopConfig?.(clean);
+    setDesktopConfig((prev) => (prev ? { ...prev, ...clean } : prev));
+  }, []);
+
+  const handleEndFocusSession = () => {
+    const profile = focusProfiles.find((p) => p.id === activeFocusProfileId);
+    const idle = createIdleFocusSession(profile);
+    setFocusSession(idle);
+    saveActiveFocusSession(idle);
   };
 
   const handleSelectSpeed = (rate: number) => {
@@ -1459,12 +2653,12 @@ export function TideApp() {
         if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return pl;
         const [moved] = currentIds.splice(fromIdx, 1);
         currentIds.splice(toIdx, 0, moved);
-        return { ...pl, trackIds: currentIds };
+        return { ...pl, trackIds: currentIds, updatedAt: new Date().toISOString() };
       });
       savePlaylists(next);
-      pushLibraryToCloud(favorites, next);
       return next;
     });
+    scheduleCloudSync("playlists", playlistId, "upsert");
     if (sortMode !== "custom") {
       setSortMode("custom");
       saveSortMode("custom");
@@ -1504,22 +2698,49 @@ export function TideApp() {
       month: "short",
       day: "numeric",
     });
+    const nowIso = new Date().toISOString();
     const newPl: CustomPlaylist = {
       id: `queue-${Date.now()}`,
       name: `Queue (${stamp})`,
       theme: "midnight",
       trackIds: activeQueue.map((t) => t.id),
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
     setPlaylists((prev) => {
       const next = [...prev, newPl];
       savePlaylists(next);
-      pushLibraryToCloud(favorites, next);
       return next;
     });
+    scheduleCloudSync("playlists", newPl.id, "upsert");
     setStatusMsg(`Saved "${newPl.name}" (${newPl.trackIds.length} tracks)`);
     setTimeout(() => setStatusMsg(""), 2500);
   };
+
+  const handleBackupRestored = useCallback(
+    (message: string) => {
+      const restoredTheme = loadTheme();
+      setTheme(restoredTheme);
+      document.documentElement.setAttribute("data-theme", restoredTheme);
+      setCleanTitles(loadCleanTitles());
+      const restoredEq = loadEqPreset();
+      setEqPreset(restoredEq);
+      audioEngine.setPreset(restoredEq);
+      setCrossfadeSec(loadCrossfadeSec());
+      setPlaybackRate(loadPlaybackRate());
+      setResumeEnabled(loadResumeEnabled());
+      setAutoResumePlayback(loadAutoResumePlayback());
+      setGaplessEnabled(loadGaplessEnabled());
+      setShuffleMode(loadShuffleMode());
+      setFavorites(loadFavorites());
+      setPlaylists(loadPlaylists());
+      setListeningStats(loadListeningStats());
+      setStatusMsg(message);
+      setTimeout(() => setStatusMsg(""), 3500);
+      scheduleCloudSync("playlists", "backup_restore", "upsert");
+    },
+    [scheduleCloudSync]
+  );
 
   const handleLock = async () => {
     if (audioRef.current) audioRef.current.pause();
@@ -1547,6 +2768,8 @@ export function TideApp() {
       setExpandedPlaylistId(null);
     } else if (nav === "playlists") {
       setExpandedPlaylistId(null);
+    } else if (nav === "downloads" || nav === "smart" || nav === "insights" || nav === "focus") {
+      setExpandedPlaylistId(null);
     } else {
       setActiveFilter(expandedPlaylistId || "all");
     }
@@ -1568,12 +2791,53 @@ export function TideApp() {
     }
   };
 
+  const handleToggleResumeEnabled = () => {
+    setResumeEnabled((prev) => {
+      const next = !prev;
+      saveResumeEnabled(next);
+      if (!next) setContinueBanner(null);
+      return next;
+    });
+  };
+
+  const handleToggleAutoResumePlayback = () => {
+    setAutoResumePlayback((prev) => {
+      const next = !prev;
+      saveAutoResumePlayback(next);
+      return next;
+    });
+  };
+
+  const handleToggleGapless = () => {
+    setGaplessEnabled((prev) => {
+      const next = !prev;
+      saveGaplessEnabled(next);
+      if (!next) gaplessPreloaderRef.current?.clear();
+      return next;
+    });
+  };
+
+  const handleSelectShuffleMode = (mode: ShuffleMode) => {
+    setShuffleMode(mode);
+    saveShuffleMode(mode);
+    shuffleSeedRef.current = Math.floor(Date.now() % 1_000_000) || 4242;
+    playedInCycleRef.current = currentTrack ? [currentTrack.id] : [];
+  };
+
   const handleShufflePlayInPlaylist = (id: string) => {
     const list = getTracksForFilter(id);
     if (list.length > 0) {
+      const seed = Math.floor(Date.now() % 1_000_000) || 1337;
+      shuffleSeedRef.current = seed;
+      playedInCycleRef.current = [];
       setIsShuffle(true);
-      const randomTrack = list[Math.floor(Math.random() * list.length)];
-      playTrack(randomTrack, list);
+      const ordered = generateShuffleOrder({
+        tracks: list,
+        mode: shuffleMode,
+        seed,
+        favoriteIds: new Set(favorites),
+      });
+      playTrack(ordered[0] || list[0], list);
     }
   };
 
@@ -1610,13 +2874,40 @@ export function TideApp() {
         onSaveAsPlaylist={handleSaveQueueAsPlaylist}
       />
 
+      <MetadataEditorModal
+        track={editingMetadataTrack}
+        onClose={() => setEditingMetadataTrack(null)}
+        onSaveSingle={handleSaveMetadataOverride}
+        onRestoreOriginal={handleRestoreOriginalMetadata}
+      />
+
+      <DesktopSettingsModal
+        open={desktopSettingsOpen}
+        config={desktopConfig}
+        onClose={() => setDesktopSettingsOpen(false)}
+        onUpdate={handleUpdateDesktopConfig}
+      />
+
       <SettingsModal
         open={settingsOpen}
         theme={theme}
         cleanTitles={cleanTitles}
+        resumeEnabled={resumeEnabled}
+        autoResumePlayback={autoResumePlayback}
+        gaplessEnabled={gaplessEnabled}
+        shuffleMode={shuffleMode}
+        crossfadeSec={crossfadeSec}
+        crossfadeAlbumException={crossfadeAlbumException}
+        normalizeVolume={normalizeVolume}
+        normalizationStatus={normalizationStatus}
+        audioOutputSupported={audioOutputSupported}
+        audioOutputs={audioOutputs}
+        selectedOutputId={selectedOutputId}
+        isDesktopShell={isDesktopShell}
         loadingTracks={loadingTracks}
         cloudSyncEnabled={cloudSyncEnabled}
         cloudSyncError={cloudSyncError}
+        syncStatus={syncStatus}
         offlineSupported={offlineSupported}
         offlineCount={offlineIds.length}
         favoritesCount={favorites.length}
@@ -1624,9 +2915,22 @@ export function TideApp() {
         onClose={() => setSettingsOpen(false)}
         onSelectTheme={handleSelectTheme}
         onToggleCleanTitles={handleToggleCleanTitles}
+        onToggleResumeEnabled={handleToggleResumeEnabled}
+        onToggleAutoResumePlayback={handleToggleAutoResumePlayback}
+        onToggleGapless={handleToggleGapless}
+        onSelectShuffleMode={handleSelectShuffleMode}
+        onChangeCrossfadeSec={handleSelectCrossfade}
+        onToggleCrossfadeAlbumException={handleToggleCrossfadeAlbumException}
+        onToggleNormalizeVolume={handleToggleNormalizeVolume}
+        onAnalyzeCurrentTrack={() => void handleAnalyzeCurrentTrack()}
+        onSelectAudioOutput={(id) => void handleSelectAudioOutput(id)}
+        onOpenDownloads={() => handleNavSelect("downloads")}
+        onOpenDesktopSettings={() => setDesktopSettingsOpen(true)}
+        onBackupRestored={handleBackupRestored}
+        onResolveSyncConflict={handleResolveSyncConflict}
         onSync={() => {
           void syncDriveTracks();
-          void loadCloudLibrary();
+          void syncWithCloud({ forcePush: true });
         }}
         onSaveFavoritesOffline={() => void handleSaveFavoritesOffline()}
         onClearOffline={() => void handleClearOffline()}
@@ -1665,13 +2969,40 @@ export function TideApp() {
         onSaveAsPlaylist={handleSaveQueueAsPlaylist}
       />
 
+      <MetadataEditorModal
+        track={editingMetadataTrack}
+        onClose={() => setEditingMetadataTrack(null)}
+        onSaveSingle={handleSaveMetadataOverride}
+        onRestoreOriginal={handleRestoreOriginalMetadata}
+      />
+
+      <DesktopSettingsModal
+        open={desktopSettingsOpen}
+        config={desktopConfig}
+        onClose={() => setDesktopSettingsOpen(false)}
+        onUpdate={handleUpdateDesktopConfig}
+      />
+
       <SettingsModal
         open={settingsOpen}
         theme={theme}
         cleanTitles={cleanTitles}
+        resumeEnabled={resumeEnabled}
+        autoResumePlayback={autoResumePlayback}
+        gaplessEnabled={gaplessEnabled}
+        shuffleMode={shuffleMode}
+        crossfadeSec={crossfadeSec}
+        crossfadeAlbumException={crossfadeAlbumException}
+        normalizeVolume={normalizeVolume}
+        normalizationStatus={normalizationStatus}
+        audioOutputSupported={audioOutputSupported}
+        audioOutputs={audioOutputs}
+        selectedOutputId={selectedOutputId}
+        isDesktopShell={isDesktopShell}
         loadingTracks={loadingTracks}
         cloudSyncEnabled={cloudSyncEnabled}
         cloudSyncError={cloudSyncError}
+        syncStatus={syncStatus}
         offlineSupported={offlineSupported}
         offlineCount={offlineIds.length}
         favoritesCount={favorites.length}
@@ -1679,9 +3010,22 @@ export function TideApp() {
         onClose={() => setSettingsOpen(false)}
         onSelectTheme={handleSelectTheme}
         onToggleCleanTitles={handleToggleCleanTitles}
+        onToggleResumeEnabled={handleToggleResumeEnabled}
+        onToggleAutoResumePlayback={handleToggleAutoResumePlayback}
+        onToggleGapless={handleToggleGapless}
+        onSelectShuffleMode={handleSelectShuffleMode}
+        onChangeCrossfadeSec={handleSelectCrossfade}
+        onToggleCrossfadeAlbumException={handleToggleCrossfadeAlbumException}
+        onToggleNormalizeVolume={handleToggleNormalizeVolume}
+        onAnalyzeCurrentTrack={() => void handleAnalyzeCurrentTrack()}
+        onSelectAudioOutput={(id) => void handleSelectAudioOutput(id)}
+        onOpenDownloads={() => handleNavSelect("downloads")}
+        onOpenDesktopSettings={() => setDesktopSettingsOpen(true)}
+        onBackupRestored={handleBackupRestored}
+        onResolveSyncConflict={handleResolveSyncConflict}
         onSync={() => {
           void syncDriveTracks();
-          void loadCloudLibrary();
+          void syncWithCloud({ forcePush: true });
         }}
         onSaveFavoritesOffline={() => void handleSaveFavoritesOffline()}
         onClearOffline={() => void handleClearOffline()}
@@ -1714,7 +3058,10 @@ export function TideApp() {
             return;
           }
 
-          // 2. Accumulate listening time every ~5s
+          // 2. Accumulate accurate listening time (FR-21 recorder + legacy aggregate)
+          if (!el.paused) {
+            eventRecorderRef.current?.onProgress(t, Date.now(), dur);
+          }
           if (!el.paused && t > lastAudioSecRef.current) {
             const delta = t - lastAudioSecRef.current;
             if (delta > 0 && delta < 3) {
@@ -1735,24 +3082,80 @@ export function TideApp() {
           }
           lastAudioSecRef.current = t;
 
-          // 3. Smooth Crossfade into next track
+          // 2b. Gapless Preload of next track (FR-03; mutually exclusive with crossfade)
+          if (
+            gaplessEnabled &&
+            crossfadeSec === 0 &&
+            !isRepeat &&
+            loopB === null &&
+            dur > 8 &&
+            (dur - t <= 20 || t / dur >= 0.55)
+          ) {
+            const upcoming = peekNextTrack();
+            if (
+              upcoming &&
+              upcoming.id !== currentTrack?.id &&
+              gaplessPreloaderRef.current &&
+              gaplessPreloaderRef.current.getPreparedTrackId() !== upcoming.id
+            ) {
+              void gaplessPreloaderRef.current.preload(upcoming, async (tr) => {
+                const offlineUrl = await getOfflineTrackBlobUrl(tr.id);
+                return offlineUrl || `/api/stream/${encodeURIComponent(tr.id)}`;
+              });
+            }
+          }
+
+          // 3. True Dual-Deck Equal-Power Crossfade (FR-04) with album-sequential exception
           if (
             crossfadeSec > 0 &&
             !isRepeat &&
             loopB === null &&
             currentTrack &&
-            dur > crossfadeSec + 5 &&
-            dur - t <= crossfadeSec &&
+            dur > 6 &&
             crossfadeTriggeredForRef.current !== currentTrack.id
           ) {
-            crossfadeTriggeredForRef.current = currentTrack.id;
-            const fadeDur = Math.max(0.4, Math.min(crossfadeSec, dur - t));
-            audioEngine.fadeTo(0.04, fadeDur);
-            if (crossfadeTimerRef.current) clearTimeout(crossfadeTimerRef.current);
-            crossfadeTimerRef.current = setTimeout(() => {
-              crossfadeTimerRef.current = null;
-              playNext();
-            }, Math.max(350, Math.round((fadeDur - 0.15) * 1000)));
+            const upcoming = peekNextTrack();
+            const curEff = effectiveTrackMap.get(currentTrack.id);
+            const upEff = upcoming ? effectiveTrackMap.get(upcoming.id) : undefined;
+            const effCrossfade = upcoming
+              ? computeEffectiveCrossfadeSec({
+                  requestedSec: crossfadeSec,
+                  outgoingDurationSec: dur,
+                  incomingDurationSec: upcoming.durationSec,
+                  sameAlbumException: crossfadeAlbumException,
+                  outgoingAlbum: curEff?.album,
+                  incomingAlbum: upEff?.album,
+                })
+              : 0;
+
+            if (effCrossfade > 0 && dur - t <= effCrossfade && upcoming && upcoming.id !== currentTrack.id) {
+              crossfadeTriggeredForRef.current = currentTrack.id;
+              const fadeDur = Math.max(0.5, Math.min(effCrossfade, dur - t));
+              void resolveAudioSrc(upcoming).then((incomingSrc) => {
+                if (!audioRef.current || !crossfaderRef.current) return;
+                void crossfaderRef.current.startOverlap({
+                  primaryEl: audioRef.current,
+                  incomingTrackId: upcoming.id,
+                  incomingSrc,
+                  durationSec: fadeDur,
+                  targetVolume: volume,
+                  playbackRate,
+                  sinkId: selectedOutputId || undefined,
+                  onComplete: (handoffSec) => {
+                    pendingResumeTimeRef.current = handoffSec;
+                    playTrack(upcoming, activeQueue.length > 0 ? activeQueue : tracks);
+                  },
+                  onCancel: () => {
+                    audioEngine.fadeTo(0.04, fadeDur);
+                    if (crossfadeTimerRef.current) clearTimeout(crossfadeTimerRef.current);
+                    crossfadeTimerRef.current = setTimeout(() => {
+                      crossfadeTimerRef.current = null;
+                      playNext();
+                    }, Math.max(350, Math.round((fadeDur - 0.15) * 1000)));
+                  },
+                });
+              });
+            }
           }
         }}
         onLoadedMetadata={(e) => {
@@ -1768,10 +3171,27 @@ export function TideApp() {
             pendingResumeTimeRef.current = null;
           }
         }}
-        onWaiting={() => setIsBuffering(true)}
-        onCanPlay={() => setIsBuffering(false)}
+        onWaiting={() => {
+          setIsBuffering(true);
+          eventRecorderRef.current?.setBuffering(true, audioRef.current?.currentTime);
+        }}
+        onCanPlay={() => {
+          setIsBuffering(false);
+          eventRecorderRef.current?.setBuffering(false, audioRef.current?.currentTime);
+        }}
         onEnded={() => {
+          const completedEvt = eventRecorderRef.current?.finalize("completed");
+          if (completedEvt) {
+            void recordListeningEvent(completedEvt)
+              .then(() => listPersistedListeningEvents())
+              .then(setListeningEvents)
+              .catch(() => {});
+          }
           if (isRepeat && audioRef.current) {
+            if (currentTrack) {
+              eventRecorderRef.current?.startAttempt(currentTrack, activeFilter);
+              eventRecorderRef.current?.setPlaying(true, 0);
+            }
             audioRef.current.currentTime = 0;
             void audioRef.current.play();
           } else {
@@ -1817,9 +3237,16 @@ export function TideApp() {
                   { id: "home", label: "Home", icon: <HomeIcon /> },
                   { id: "all", label: "All Tracks", icon: <TracksIcon /> },
                   { id: "fav", label: "Favorites", icon: <HeartIcon /> },
+                  { id: "downloads", label: "Downloads", icon: <DownloadIcon size={15} /> },
                 ] as const
               ).map((item) => {
                 const active = activeNav === item.id;
+                const dlBadge =
+                  downloadSnapshot.activeCount + downloadSnapshot.queuedCount > 0
+                    ? `${downloadSnapshot.activeCount + downloadSnapshot.queuedCount}↓`
+                    : offlineIds.length > 0
+                    ? String(offlineIds.length)
+                    : null;
                 return (
                   <button
                     key={item.id}
@@ -1841,12 +3268,69 @@ export function TideApp() {
                         {favorites.length}
                       </span>
                     )}
+                    {item.id === "downloads" && dlBadge && (
+                      <span className="text-xs font-bold tabular-nums opacity-85">
+                        {dlBadge}
+                      </span>
+                    )}
                   </button>
                 );
               })}
 
-              {/* Smart History & Wrapped Links */}
+              {/* Smart Playlists, Focus 2.0 & Insights Navigation (Phases 5 & 6) */}
               <div className="pt-2 mt-1 border-t border-[var(--hairline)] flex flex-col gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleNavSelect("smart")}
+                  aria-current={activeNav === "smart" ? "page" : undefined}
+                  className={`min-h-[34px] px-3.5 rounded-xl text-xs font-semibold text-left flex items-center justify-between transition-colors ${
+                    activeNav === "smart"
+                      ? "bg-[var(--nav-active-bg)] text-[var(--nav-active-text)] shadow-sm"
+                      : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                  }`}
+                >
+                  <span>Smart Playlists</span>
+                  <span className="text-[10px] opacity-75">8</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleNavSelect("focus")}
+                  aria-current={activeNav === "focus" ? "page" : undefined}
+                  className={`min-h-[34px] px-3.5 rounded-xl text-xs font-semibold text-left flex items-center justify-between transition-colors ${
+                    activeNav === "focus"
+                      ? "bg-[var(--nav-active-bg)] text-[var(--nav-active-text)] shadow-sm"
+                      : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                  }`}
+                >
+                  <span>Focus Timer</span>
+                  {focusSession.phase !== "idle" &&
+                    focusSession.phase !== "completed" && (
+                      <span className="text-[10px] font-bold tabular-nums">
+                        {Math.ceil(
+                          getFocusDisplayMs(focusSession, focusNowMs || 0) /
+                            60000
+                        )}
+                        m
+                      </span>
+                    )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleNavSelect("insights")}
+                  aria-current={activeNav === "insights" ? "page" : undefined}
+                  className={`min-h-[34px] px-3.5 rounded-xl text-xs font-semibold text-left flex items-center justify-between transition-colors ${
+                    activeNav === "insights"
+                      ? "bg-[var(--nav-active-bg)] text-[var(--nav-active-text)] shadow-sm"
+                      : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                  }`}
+                >
+                  <span>Insights</span>
+                  {listeningEvents.length > 0 && (
+                    <span className="tabular-nums opacity-80">
+                      {listeningEvents.length}
+                    </span>
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() => handleNavSelect("recent")}
@@ -1970,7 +3454,7 @@ export function TideApp() {
           }`}
         >
           {/* Minimal Modern Header */}
-          <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <header className="relative z-30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-baseline gap-3 min-w-0">
               <h1 className="heading-tight text-2xl sm:text-[28px] font-extrabold text-[var(--text-primary)] truncate">
                 {activeNav === "home"
@@ -1983,6 +3467,14 @@ export function TideApp() {
                   ? "Most Played"
                   : activeNav === "playlists"
                   ? "Playlists"
+                  : activeNav === "downloads"
+                  ? "Downloads"
+                  : activeNav === "smart"
+                  ? "Smart Playlists"
+                  : activeNav === "insights"
+                  ? "Insights"
+                  : activeNav === "focus"
+                  ? "Focus Mode"
                   : "All Tracks"}
               </h1>
               <span
@@ -1994,6 +3486,16 @@ export function TideApp() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              {minimalistUi && (
+                <button
+                  type="button"
+                  onClick={() => setMinimalistUi(false)}
+                  className="min-h-[38px] px-3 rounded-full bg-[var(--nav-active-bg)] text-[var(--nav-active-text)] text-xs font-bold shrink-0"
+                >
+                  Exit Minimalist
+                </button>
+              )}
+
               {/* Sleek Pill Search */}
               <div className="min-w-[180px] flex-1 sm:flex-initial sm:w-60 relative">
                 <label htmlFor="track-search" className="sr-only">
@@ -2087,8 +3589,57 @@ export function TideApp() {
             </div>
           </header>
 
+          {/* Smart Resume: Continue Listening Card (FR-01 — shown only when a saved session is waiting) */}
+          {continueBanner && !isPlaying && (activeNav === "home" || activeNav === "all") && (
+            <section
+              aria-label="Continue listening"
+              className="shrink-0 rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-4 py-2.5 flex items-center justify-between gap-3"
+            >
+              <div className="min-w-0 flex items-center gap-3">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[var(--nav-active-bg)] text-[var(--nav-active-text)] shrink-0">
+                  Continue
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
+                    {formatTrackTitle(continueBanner.track.title, cleanTitles)}
+                  </p>
+                  <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                    {continueBanner.track.artist} &middot;{" "}
+                    {String(Math.floor(continueBanner.positionSec / 60)).padStart(2, "0")}:
+                    {String(Math.floor(continueBanner.positionSec % 60)).padStart(2, "0")}
+                    {continueBanner.queueCount > 1
+                      ? ` · ${continueBanner.queueCount} in queue`
+                      : ""}
+                    {continueBanner.sourceLabel
+                      ? ` · from ${continueBanner.sourceLabel}`
+                      : ""}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => togglePlay()}
+                  className="min-h-[34px] px-3.5 rounded-xl bg-[var(--nav-active-bg)] text-[var(--nav-active-text)] text-xs font-bold inline-flex items-center gap-1.5 shadow-sm hover:opacity-90"
+                >
+                  <PlayIcon size={11} />
+                  <span>Resume</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setContinueBanner(null)}
+                  aria-label="Dismiss continue listening"
+                  className="min-h-[34px] min-w-[34px] rounded-xl subtle-btn text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  &times;
+                </button>
+              </div>
+            </section>
+          )}
+
           {/* Playlist Shelf (Desktop horizontal square scroll only; mobile uses Playlists tab) */}
-          {activeNav === "home" && (
+          {activeNav === "home" && !minimalistUi && (
             <div className="hidden lg:block">
               <PlaylistShelf
                 items={shelfItems}
@@ -2206,8 +3757,126 @@ export function TideApp() {
             </section>
           )}
 
+          {/* Offline Downloads Manager View (FR-25) */}
+          {activeNav === "downloads" && (
+            <div className="flex-1 min-h-0 overflow-y-auto shelf-scroll pr-1">
+              <DownloadsView
+                snapshot={downloadSnapshot}
+                tracks={tracks}
+                cleanTitles={cleanTitles}
+                offlineOnly={offlineOnly}
+                offlineSupported={offlineSupported}
+                onToggleOfflineOnly={() => setOfflineOnly((v) => !v)}
+                onToggleAutoFavorites={() =>
+                  downloadManager.setAutoDownloadFavorites(
+                    !downloadSnapshot.autoDownloadFavorites
+                  )
+                }
+                onChangeSoftLimitMb={(mb) => downloadManager.setSoftLimitMb(mb)}
+                onPlayTrack={(track) => playTrack(track, tracks)}
+                onCancelTrack={(trackId) => downloadManager.cancelTrack(trackId)}
+                onRetryTrack={(trackId) => downloadManager.retryTrack(trackId)}
+                onRemoveTrack={(trackId) =>
+                  void downloadManager.removeLocalTrack(trackId)
+                }
+                onClearAll={() => void handleClearOffline()}
+              />
+            </div>
+          )}
+
+          {/* Smart Playlists View (FR-08) */}
+          {activeNav === "smart" && (
+            <div className="flex-1 min-h-0 overflow-y-auto shelf-scroll pr-1">
+              <SmartPlaylistsView
+                tracks={effectiveTracks}
+                events={listeningEvents}
+                favoriteIds={favorites}
+                cleanTitles={cleanTitles}
+                currentTrackId={currentTrack?.id || null}
+                onPlayTracks={(list, shuffle) => {
+                  if (list.length === 0) return;
+                  setIsShuffle(shuffle);
+                  const pick = shuffle
+                    ? generateShuffleOrder({
+                        tracks: list,
+                        mode: shuffleMode,
+                        seed: Math.floor(Date.now() % 1_000_000) || 1337,
+                        favoriteIds: new Set(favorites),
+                      })[0] || list[0]
+                    : list[0];
+                  playTrack(pick, list);
+                }}
+                onPlaySingleTrack={(track, queue) => playTrack(track, queue)}
+                onSaveAsPlaylist={handleSaveSmartPlaylist}
+              />
+            </div>
+          )}
+
+          {/* Listening Insights View (FR-21) */}
+          {activeNav === "insights" && (
+            <div className="flex-1 min-h-0 overflow-y-auto shelf-scroll pr-1">
+              <InsightsView
+                events={listeningEvents}
+                tracks={effectiveTracks}
+                cleanTitles={cleanTitles}
+                legacyStats={listeningStats}
+                onPlayTrack={(track) => playTrack(track, effectiveTracks)}
+              />
+            </div>
+          )}
+
+          {/* Focus Mode 2.0 & Focus Profiles View (FR-17, FR-18) */}
+          {activeNav === "focus" && (
+            <div className="flex-1 min-h-0 overflow-y-auto shelf-scroll pr-1">
+              <FocusPanelView
+                profiles={focusProfiles}
+                activeProfileId={activeFocusProfileId}
+                session={focusSession}
+                nowMs={focusNowMs || 0}
+                playlists={playlists}
+                ambientMode={ambientMode}
+                musicVolume={volume}
+                ambientVolume={ambientVolume}
+                minimalistUi={minimalistUi}
+                onSelectProfile={handleSelectFocusProfile}
+                onSaveProfile={handleSaveFocusProfile}
+                onDeleteProfile={handleDeleteFocusProfile}
+                onResetDefaultProfiles={handleResetFocusProfiles}
+                onChangeMode={(mode: FocusTimerMode) => {
+                  const next = { ...focusSession, mode };
+                  setFocusSession(next);
+                  saveActiveFocusSession(next);
+                }}
+                onChangeFocusMinutes={(mins: number) => {
+                  const next = { ...focusSession, focusMinutes: mins };
+                  setFocusSession(next);
+                  saveActiveFocusSession(next);
+                }}
+                onChangeEndAction={(action: FocusEndAction) => {
+                  const next = { ...focusSession, endAction: action };
+                  setFocusSession(next);
+                  saveActiveFocusSession(next);
+                }}
+                onChangeAmbientMode={handleAmbientModeChange}
+                onChangeMusicVolume={handleVolumeChange}
+                onChangeAmbientVolume={handleAmbientVolumeChange}
+                onToggleMinimalistUi={() => setMinimalistUi((v) => !v)}
+                onStart={handleStartFocusSession}
+                onTogglePause={handleTogglePauseFocus}
+                onExtend={handleExtendFocus}
+                onSkipBreak={handleSkipFocusBreak}
+                onEnd={handleEndFocusSession}
+                onOpenFullscreenLyrics={() => setFocusOpen(true)}
+              />
+            </div>
+          )}
+
           {/* Tracklist Section with Loading, Error, Setup, and Empty States (R-27) */}
-          {activeNav !== "playlists" && (
+          {activeNav !== "playlists" &&
+            activeNav !== "downloads" &&
+            activeNav !== "smart" &&
+            activeNav !== "insights" &&
+            activeNav !== "focus" && (
           <section ref={tracklistTopRef} aria-label="Tracklist" className="flex-1 min-h-0 flex flex-col scroll-mt-20">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-2 border-b border-[var(--hairline)] shrink-0">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -2401,6 +4070,19 @@ export function TideApp() {
 
                 {playlists.some((p) => p.id === activeFilter) && (
                   <>
+                    {offlineSupported && visibleTracks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDownloadTrackBatch(visibleTracks, activeListTitle)
+                        }
+                        title={`Download all ${visibleTracks.length} tracks in ${activeListTitle}`}
+                        className="min-h-[36px] px-3 rounded-xl subtle-btn text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <DownloadIcon size={13} />
+                        <span className="hidden sm:inline">Download</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setAddingSongsPlaylistId(activeFilter)}
@@ -2545,6 +4227,16 @@ export function TideApp() {
                     draggingTrackId !== null &&
                     draggingTrackId !== track.id;
 
+                  const dlJob = downloadSnapshot.jobs.find(
+                    (j) => j.trackId === track.id
+                  );
+                  const isDownloaded =
+                    dlJob?.status === "completed" ||
+                    offlineIds.includes(track.id);
+                  const isDownloading =
+                    dlJob?.status === "downloading" ||
+                    dlJob?.status === "queued";
+
                   return (
                     <li
                       key={track.id}
@@ -2580,9 +4272,13 @@ export function TideApp() {
                         setDraggingTrackId(null);
                         setDragOverTrackId(null);
                       }}
-                      className={`track-row grid ${
+                      className={`group/row track-row grid ${
                         canReorder
-                          ? "grid-cols-[34px_1fr_36px_36px_36px] sm:grid-cols-[44px_1fr_40px_40px_40px]"
+                          ? offlineSupported
+                            ? "grid-cols-[34px_1fr_34px_34px_34px_34px] sm:grid-cols-[44px_1fr_38px_38px_38px_38px]"
+                            : "grid-cols-[34px_1fr_36px_36px_36px] sm:grid-cols-[44px_1fr_40px_40px_40px]"
+                          : offlineSupported
+                          ? "grid-cols-[24px_1fr_34px_34px_34px_34px] sm:grid-cols-[32px_1fr_38px_38px_38px_38px]"
                           : "grid-cols-[24px_1fr_36px_36px_36px] sm:grid-cols-[32px_1fr_40px_40px_40px]"
                       } items-center gap-1 sm:gap-1.5 px-1 sm:px-3 py-1.5 rounded-xl border ${
                         isDropTarget
@@ -2639,6 +4335,20 @@ export function TideApp() {
                               &bull; Offline
                             </span>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const eff =
+                                effectiveTrackMap.get(track.id) ||
+                                resolveEffectiveTrack(track);
+                              setEditingMetadataTrack(eff);
+                            }}
+                            title="Edit track metadata (non-destructive override)"
+                            aria-label={`Edit metadata for ${shownTitle}`}
+                            className="ml-1 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 text-[10.5px] font-semibold text-[var(--text-primary)] underline underline-offset-2 shrink-0 transition-opacity"
+                          >
+                            Edit
+                          </button>
                           {activeFilter === "most" &&
                             (listeningStats.playCounts[track.id] || 0) > 0 && (
                               <span className="opacity-75 font-semibold tabular-nums shrink-0">
@@ -2647,6 +4357,40 @@ export function TideApp() {
                             )}
                         </div>
                       </div>
+
+                      {offlineSupported && (
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleTrackOffline(track)}
+                          aria-label={
+                            isDownloaded
+                              ? `Remove ${shownTitle} from offline storage`
+                              : isDownloading
+                              ? `Cancel download for ${shownTitle}`
+                              : `Download ${shownTitle} for offline playback`
+                          }
+                          title={
+                            isDownloaded
+                              ? "Saved offline (click to remove local copy)"
+                              : isDownloading
+                              ? "Downloading... (click to cancel)"
+                              : "Download for offline playback"
+                          }
+                          className={`min-h-[44px] min-w-[34px] sm:min-w-[38px] rounded-xl flex items-center justify-center transition-colors ${
+                            isDownloaded
+                              ? "text-[#6F9FC8]"
+                              : isDownloading
+                              ? "text-amber-300 animate-pulse"
+                              : "text-[var(--text-secondary)] opacity-60 hover:opacity-100 hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                          }`}
+                        >
+                          {isDownloaded ? (
+                            <CheckIcon size={14} />
+                          ) : (
+                            <DownloadIcon size={14} />
+                          )}
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -2793,7 +4537,7 @@ export function TideApp() {
           type="button"
           onClick={() => handleNavSelect("playlists")}
           aria-current={activeNav === "playlists" ? "page" : undefined}
-          className="min-h-[48px] min-w-[76px] px-3 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold"
+          className="min-h-[48px] min-w-[68px] px-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold"
           style={{
             color: activeNav === "playlists" ? "#6F9FC8" : "var(--text-secondary)",
           }}
@@ -2802,6 +4546,19 @@ export function TideApp() {
             +
           </span>
           <span>Playlists</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleNavSelect("downloads")}
+          aria-current={activeNav === "downloads" ? "page" : undefined}
+          className="min-h-[48px] min-w-[68px] px-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold"
+          style={{
+            color: activeNav === "downloads" ? "#6F9FC8" : "var(--text-secondary)",
+          }}
+        >
+          <DownloadIcon size={15} />
+          <span>Offline</span>
         </button>
       </nav>
 
@@ -2846,6 +4603,7 @@ export function TideApp() {
         isTrackOffline={Boolean(currentTrack && offlineIds.includes(currentTrack.id))}
         isSavingOffline={Boolean(currentTrack && savingOfflineId === currentTrack.id)}
         onToggleTrackOffline={() => void handleToggleCurrentTrackOffline()}
+        focusCountdown={activeFocusCountdown}
       />
       )}
 
@@ -2990,13 +4748,40 @@ export function TideApp() {
         onResetStats={handleResetStats}
       />
 
+      <MetadataEditorModal
+        track={editingMetadataTrack}
+        onClose={() => setEditingMetadataTrack(null)}
+        onSaveSingle={handleSaveMetadataOverride}
+        onRestoreOriginal={handleRestoreOriginalMetadata}
+      />
+
+      <DesktopSettingsModal
+        open={desktopSettingsOpen}
+        config={desktopConfig}
+        onClose={() => setDesktopSettingsOpen(false)}
+        onUpdate={handleUpdateDesktopConfig}
+      />
+
       <SettingsModal
         open={settingsOpen}
         theme={theme}
         cleanTitles={cleanTitles}
+        resumeEnabled={resumeEnabled}
+        autoResumePlayback={autoResumePlayback}
+        gaplessEnabled={gaplessEnabled}
+        shuffleMode={shuffleMode}
+        crossfadeSec={crossfadeSec}
+        crossfadeAlbumException={crossfadeAlbumException}
+        normalizeVolume={normalizeVolume}
+        normalizationStatus={normalizationStatus}
+        audioOutputSupported={audioOutputSupported}
+        audioOutputs={audioOutputs}
+        selectedOutputId={selectedOutputId}
+        isDesktopShell={isDesktopShell}
         loadingTracks={loadingTracks}
         cloudSyncEnabled={cloudSyncEnabled}
         cloudSyncError={cloudSyncError}
+        syncStatus={syncStatus}
         offlineSupported={offlineSupported}
         offlineCount={offlineIds.length}
         favoritesCount={favorites.length}
@@ -3004,9 +4789,22 @@ export function TideApp() {
         onClose={() => setSettingsOpen(false)}
         onSelectTheme={handleSelectTheme}
         onToggleCleanTitles={handleToggleCleanTitles}
+        onToggleResumeEnabled={handleToggleResumeEnabled}
+        onToggleAutoResumePlayback={handleToggleAutoResumePlayback}
+        onToggleGapless={handleToggleGapless}
+        onSelectShuffleMode={handleSelectShuffleMode}
+        onChangeCrossfadeSec={handleSelectCrossfade}
+        onToggleCrossfadeAlbumException={handleToggleCrossfadeAlbumException}
+        onToggleNormalizeVolume={handleToggleNormalizeVolume}
+        onAnalyzeCurrentTrack={() => void handleAnalyzeCurrentTrack()}
+        onSelectAudioOutput={(id) => void handleSelectAudioOutput(id)}
+        onOpenDownloads={() => handleNavSelect("downloads")}
+        onOpenDesktopSettings={() => setDesktopSettingsOpen(true)}
+        onBackupRestored={handleBackupRestored}
+        onResolveSyncConflict={handleResolveSyncConflict}
         onSync={() => {
           void syncDriveTracks();
-          void loadCloudLibrary();
+          void syncWithCloud({ forcePush: true });
         }}
         onSaveFavoritesOffline={() => void handleSaveFavoritesOffline()}
         onClearOffline={() => void handleClearOffline()}

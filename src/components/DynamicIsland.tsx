@@ -87,6 +87,7 @@ interface DynamicIslandProps {
   isTrackOffline?: boolean;
   isSavingOffline?: boolean;
   onToggleTrackOffline?: () => void;
+  focusCountdown?: string | null;
 }
 
 function formatClock(sec: number): string {
@@ -180,6 +181,7 @@ export function DynamicIsland({
   isTrackOffline = false,
   isSavingOffline = false,
   onToggleTrackOffline,
+  focusCountdown = null,
 }: DynamicIslandProps) {
   const [mode, setMode] = useState<IslandMode>("compact");
   const [pageIdx, setPageIdx] = useState(0); // 0=Player, 1=Sound/Ambient, 2=Queue, 3=Sleep
@@ -392,7 +394,10 @@ export function DynamicIsland({
     }
   }, [lyricsOn, currentTrack, duration, fetchLyrics]);
 
-  const candidates = lyricsResult?.candidates || [];
+  const candidates = useMemo(
+    () => lyricsResult?.candidates || [],
+    [lyricsResult]
+  );
   const activeCandidate = useMemo(() => {
     if (candidates[candidateIdx]) return candidates[candidateIdx];
     if (lyricsResult?.found) {
@@ -898,6 +903,11 @@ export function DynamicIsland({
                 <span className="text-xs font-semibold truncate flex-1 text-[var(--island-text)]">
                   {title}
                 </span>
+                {focusCountdown && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-white/15 text-[10px] font-bold tabular-nums text-[#D8CBB2] shrink-0">
+                    {focusCountdown}
+                  </span>
+                )}
               </>
             )}
           </button>

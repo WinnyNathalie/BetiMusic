@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows;
+using BetiMusicDesktop.Services;
 using Forms = System.Windows.Forms;
 
 namespace BetiMusicDesktop;
@@ -18,6 +19,9 @@ public partial class App : System.Windows.Application
     private Forms.ToolStripMenuItem? _trayStartWinItem;
     private Forms.ToolStripMenuItem? _trayMinimalNotchItem;
     private Forms.ToolStripMenuItem? _trayStickNotchItem;
+    private Forms.ToolStripMenuItem? _trayClickThroughItem;
+    private HotkeyService? _hotkeyService;
+    private PowerLifecycleService? _powerService;
     private bool _isQuitting;
 
     private static readonly string LogPath = Path.Combine(
@@ -110,6 +114,44 @@ public partial class App : System.Windows.Application
             Dispatcher.BeginInvoke(() => _islandWindow?.UpdateState(state));
         };
 
+        _mainWindow.DesktopConfigRequested += () =>
+        {
+            Dispatcher.BeginInvoke(PushDesktopConfigToWeb);
+        };
+
+        _mainWindow.DesktopConfigUpdated += patch =>
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (patch.StartWithWindows.HasValue)
+                {
+                    WindowsStartupHelper.SetEnabled(patch.StartWithWindows.Value);
+                }
+                _islandWindow?.ApplyDesktopConfigPatch(patch);
+                if (patch.HotkeysEnabled.HasValue)
+                {
+                    _hotkeyService?.ApplyEnabled(patch.HotkeysEnabled.Value);
+                }
+                SyncTrayCheckmarks();
+                PushDesktopConfigToWeb();
+            });
+        };
+
+        _hotkeyService = new HotkeyService(action =>
+        {
+            Dispatcher.BeginInvoke(() => HandleGlobalHotkey(action));
+        });
+
+        _powerService = new PowerLifecycleService(
+            onSuspend: () => Dispatcher.BeginInvoke(() => _mainWindow?.DispatchCommand("powerSuspend", null)),
+            onResume: () => Dispatcher.BeginInvoke(() => _mainWindow?.DispatchCommand("powerResume", null)),
+            onDisplaysChanged: () => Dispatcher.BeginInvoke(() =>
+            {
+                _islandWindow?.RecalculateMonitorPlacement();
+                PushDesktopConfigToWeb();
+            })
+        );
+
         SetupTray();
 
         if (startMinimized)
@@ -127,6 +169,7 @@ public partial class App : System.Windows.Application
             ShowMainWindow();
         }
         _islandWindow.Show();
+        _hotkeyService.Attach(_islandWindow, _islandWindow.CurrentSettings.HotkeysEnabled);
         WriteLog($"Shown main={_mainWindow.IsVisible} island={_islandWindow.IsVisible}");
     }
 
@@ -194,6 +237,22 @@ public partial class App : System.Windows.Application
         _trayStickNotchItem.Checked = _islandWindow?.IsStickNotch ?? (IslandSettingsStore.Load().EdgeMode == "stick");
         menu.Items.Add(_trayStickNotchItem);
 
+        _trayClickThroughItem = MakeItem("Click-Through (Ctrl+Alt+T)", (_, _) => Dispatcher.Invoke(() =>
+        {
+            _islandWindow?.ToggleClickThrough();
+            SyncTrayCheckmarks();
+            PushDesktopConfigToWeb();
+        }));
+        _trayClickThroughItem.Checked = _islandWindow?.CurrentSettings.ClickThrough ?? false;
+        menu.Items.Add(_trayClickThroughItem);
+
+        var presetsMenu = new Forms.ToolStripMenuItem("Mini Player Preset");
+        presetsMenu.DropDownItems.Add(MakeItem("Minimal Pill", (_, _) => Dispatcher.Invoke(() => ApplyPresetFromTray("minimal_pill"))));
+        presetsMenu.DropDownItems.Add(MakeItem("Control Bar", (_, _) => Dispatcher.Invoke(() => ApplyPresetFromTray("control_bar"))));
+        presetsMenu.DropDownItems.Add(MakeItem("Album Card", (_, _) => Dispatcher.Invoke(() => ApplyPresetFromTray("album_card"))));
+        presetsMenu.DropDownItems.Add(MakeItem("Lyrics Widget", (_, _) => Dispatcher.Invoke(() => ApplyPresetFromTray("lyrics_widget"))));
+        menu.Items.Add(presetsMenu);
+
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(MakeItem("Quit", (_, _) => Dispatcher.Invoke(QuitApp)));
 
@@ -221,6 +280,61 @@ public partial class App : System.Windows.Application
         {
             _trayStickNotchItem.Checked = _islandWindow.IsStickNotch;
         }
+        if (_trayClickThroughItem != null && _islandWindow != null)
+        {
+            _trayClickThroughItem.Checked = _islandWindow.CurrentSettings.ClickThrough;
+        }
+    }
+
+    private void ApplyPresetFromTray(string preset)
+    {
+        _islandWindow?.ApplyDesktopConfigPatch(new DesktopConfigPatch { MiniPreset = preset });
+        SyncTrayCheckmarks();
+        PushDesktopConfigToWeb();
+    }
+
+    private void HandleGlobalHotkey(string action)
+    {
+        switch (action)
+        {
+            case "togglePlay":
+            case "next":
+            case "prev":
+            case "volumeUp":
+            case "volumeDown":
+                _mainWindow?.DispatchCommand(action, null);
+                break;
+            case "toggleIsland":
+                ToggleIsland();
+                break;
+            case "toggleClickThrough":
+                _islandWindow?.ToggleClickThrough();
+                SyncTrayCheckmarks();
+                PushDesktopConfigToWeb();
+                break;
+        }
+    }
+
+    private void PushDesktopConfigToWeb()
+    {
+        if (_mainWindow == null || _islandWindow == null) return;
+        var s = _islandWindow.CurrentSettings;
+        _mainWindow.SendDesktopConfig(new
+        {
+            protocolVersion = 2,
+            miniPreset = s.MiniPreset,
+            opacity = s.Opacity,
+            sizeScale = s.SizeScale,
+            alwaysOnTop = s.AlwaysOnTop,
+            autoHideFullscreen = s.AutoHideFullscreen,
+            clickThrough = s.ClickThrough,
+            monitorMode = s.MonitorMode,
+            targetMonitorId = s.TargetMonitorId,
+            hotkeysEnabled = s.HotkeysEnabled,
+            startWithWindows = WindowsStartupHelper.IsEnabled(),
+            monitors = MonitorService.GetMonitors(),
+            hotkeys = _hotkeyService?.Statuses ?? Array.Empty<HotkeyStatusInfo>()
+        });
     }
 
     public void ShowMainWindow()
@@ -242,13 +356,16 @@ public partial class App : System.Windows.Application
     private void ToggleIsland()
     {
         if (_islandWindow == null) return;
-        if (_islandWindow.IsVisible) _islandWindow.Hide();
-        else _islandWindow.Show();
+        _islandWindow.SetUserHidden(_islandWindow.IsVisible);
     }
 
     private void QuitApp()
     {
         _isQuitting = true;
+        _hotkeyService?.Dispose();
+        _hotkeyService = null;
+        _powerService?.Dispose();
+        _powerService = null;
         if (_trayIcon != null)
         {
             _trayIcon.Visible = false;

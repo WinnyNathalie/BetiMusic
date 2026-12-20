@@ -1,7 +1,20 @@
 import { NextResponse } from "next/server";
 import { isSessionUnlocked } from "@/lib/auth";
+import { isTrackAuthorizedInLibrary } from "@/lib/drive";
 
 const DRIVE_ID_PATTERN = /^[a-zA-Z0-9_-]{10,80}$/;
+const STREAM_TIMEOUT_MS = 25_000;
+
+function isAllowedAudioContentType(contentType: string | null): boolean {
+  if (!contentType) return true;
+  const lower = contentType.toLowerCase();
+  return (
+    lower.startsWith("audio/") ||
+    lower.startsWith("application/octet-stream") ||
+    lower.startsWith("video/mp4") ||
+    lower.startsWith("video/webm")
+  );
+}
 
 export async function GET(
   request: Request,
@@ -25,44 +38,73 @@ export async function GET(
     );
   }
 
+  const authorized = await isTrackAuthorizedInLibrary(id);
+  if (!authorized) {
+    return NextResponse.json(
+      { error: "Track is not in the configured library." },
+      { status: 404 }
+    );
+  }
+
   const rangeHeader = request.headers.get("range");
   const upstreamHeaders: Record<string, string> = {};
-  if (rangeHeader) {
-    upstreamHeaders.Range = rangeHeader;
+  if (rangeHeader && /^bytes=\d*-\d*(,\s*\d*-\d*)*$/i.test(rangeHeader.trim())) {
+    upstreamHeaders.Range = rangeHeader.trim();
   }
 
   const upstreamUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
     id
   )}?alt=media&key=${encodeURIComponent(apiKey)}`;
 
-  const upstream = await fetch(upstreamUrl, {
-    headers: upstreamHeaders,
-    cache: "no-store",
-  });
+  try {
+    const upstream = await fetch(upstreamUrl, {
+      headers: upstreamHeaders,
+      cache: "no-store",
+      signal: AbortSignal.timeout(STREAM_TIMEOUT_MS),
+    });
 
-  if (!upstream.ok && upstream.status !== 206) {
+    if (upstream.status === 416) {
+      const headers = new Headers();
+      const contentRange = upstream.headers.get("content-range");
+      if (contentRange) headers.set("Content-Range", contentRange);
+      return new Response(null, { status: 416, headers });
+    }
+
+    if (!upstream.ok && upstream.status !== 206) {
+      return NextResponse.json(
+        { error: "Failed to stream audio." },
+        { status: upstream.status >= 500 ? 502 : upstream.status }
+      );
+    }
+
+    const upstreamType = upstream.headers.get("content-type");
+    if (!isAllowedAudioContentType(upstreamType)) {
+      return NextResponse.json(
+        { error: "Unsupported media content type." },
+        { status: 415 }
+      );
+    }
+
+    const responseHeaders = new Headers();
+    responseHeaders.set("Content-Type", upstreamType || "audio/mpeg");
+    responseHeaders.set("Accept-Ranges", "bytes");
+    responseHeaders.set("Cache-Control", "private, max-age=3600");
+    responseHeaders.set("X-Content-Type-Options", "nosniff");
+
+    const contentLength = upstream.headers.get("content-length");
+    if (contentLength) responseHeaders.set("Content-Length", contentLength);
+
+    const contentRange = upstream.headers.get("content-range");
+    if (contentRange) responseHeaders.set("Content-Range", contentRange);
+
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: responseHeaders,
+    });
+  } catch {
     return NextResponse.json(
-      { error: `Failed to stream audio (${upstream.status}).` },
-      { status: upstream.status }
+      { error: "Upstream audio stream timed out or failed." },
+      { status: 504 }
     );
   }
-
-  const responseHeaders = new Headers();
-  responseHeaders.set(
-    "Content-Type",
-    upstream.headers.get("content-type") || "audio/mpeg"
-  );
-  responseHeaders.set("Accept-Ranges", "bytes");
-  responseHeaders.set("Cache-Control", "private, max-age=3600");
-
-  const contentLength = upstream.headers.get("content-length");
-  if (contentLength) responseHeaders.set("Content-Length", contentLength);
-
-  const contentRange = upstream.headers.get("content-range");
-  if (contentRange) responseHeaders.set("Content-Range", contentRange);
-
-  return new Response(upstream.body, {
-    status: upstream.status,
-    headers: responseHeaders,
-  });
 }

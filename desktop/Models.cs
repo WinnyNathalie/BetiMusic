@@ -73,6 +73,9 @@ public sealed class DesktopState
 
     [JsonPropertyName("isSavingOffline")]
     public bool IsSavingOffline { get; set; }
+
+    [JsonPropertyName("focusCountdown")]
+    public string? FocusCountdown { get; set; }
 }
 
 public sealed class LyricsCandidate
@@ -141,6 +144,48 @@ public sealed class IslandSettings
     public string EdgeMode { get; set; } = "autohide"; // "autohide" | "stick"
     public bool StuckTop { get; set; }
     public bool MinimalNotch { get; set; }
+    public double Opacity { get; set; } = 0.96;
+    public string SizeScale { get; set; } = "normal"; // "compact" | "normal" | "large"
+    public bool AlwaysOnTop { get; set; } = true;
+    public bool AutoHideFullscreen { get; set; } = true;
+    public bool ClickThrough { get; set; }
+    public string MiniPreset { get; set; } = "control_bar"; // "minimal_pill" | "album_card" | "control_bar" | "lyrics_widget"
+    public string MonitorMode { get; set; } = "primary"; // "primary" | "specific" | "follow_active"
+    public string TargetMonitorId { get; set; } = "";
+    public bool HotkeysEnabled { get; set; } = true;
+}
+
+public sealed class DesktopConfigPatch
+{
+    [JsonPropertyName("miniPreset")]
+    public string? MiniPreset { get; set; }
+
+    [JsonPropertyName("opacity")]
+    public double? Opacity { get; set; }
+
+    [JsonPropertyName("sizeScale")]
+    public string? SizeScale { get; set; }
+
+    [JsonPropertyName("alwaysOnTop")]
+    public bool? AlwaysOnTop { get; set; }
+
+    [JsonPropertyName("autoHideFullscreen")]
+    public bool? AutoHideFullscreen { get; set; }
+
+    [JsonPropertyName("clickThrough")]
+    public bool? ClickThrough { get; set; }
+
+    [JsonPropertyName("monitorMode")]
+    public string? MonitorMode { get; set; }
+
+    [JsonPropertyName("targetMonitorId")]
+    public string? TargetMonitorId { get; set; }
+
+    [JsonPropertyName("hotkeysEnabled")]
+    public bool? HotkeysEnabled { get; set; }
+
+    [JsonPropertyName("startWithWindows")]
+    public bool? StartWithWindows { get; set; }
 }
 
 public sealed class ChecklistItem
@@ -250,6 +295,13 @@ public static class IslandSettingsStore
                 if (s != null)
                 {
                     if (s.EdgeMode != "stick" && s.EdgeMode != "autohide") s.EdgeMode = "autohide";
+                    s.Opacity = Math.Clamp(s.Opacity <= 0 ? 0.96 : s.Opacity, 0.5, 1.0);
+                    if (s.SizeScale != "compact" && s.SizeScale != "normal" && s.SizeScale != "large") s.SizeScale = "normal";
+                    if (s.MiniPreset != "minimal_pill" && s.MiniPreset != "album_card" && s.MiniPreset != "control_bar" && s.MiniPreset != "lyrics_widget")
+                    {
+                        s.MiniPreset = s.MinimalNotch ? "minimal_pill" : "control_bar";
+                    }
+                    if (s.MonitorMode != "primary" && s.MonitorMode != "specific" && s.MonitorMode != "follow_active") s.MonitorMode = "primary";
                     return s;
                 }
             }

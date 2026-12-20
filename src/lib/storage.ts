@@ -25,6 +25,10 @@ const KEY_EQ_PRESET = "tide_eq_preset_v1";
 const KEY_CROSSFADE_SEC = "tide_crossfade_sec_v1";
 const KEY_PLAYBACK_RATE = "tide_playback_rate_v1";
 const KEY_LISTENING_STATS = "tide_listening_stats_v1";
+const KEY_RESUME_ENABLED = "tide_resume_enabled_v2";
+const KEY_AUTO_RESUME_PLAY = "tide_auto_resume_play_v2";
+const KEY_GAPLESS_ENABLED = "tide_gapless_enabled_v2";
+const KEY_SHUFFLE_MODE = "tide_shuffle_mode_v2";
 
 const DEFAULT_PLAYLISTS: CustomPlaylist[] = [
   {
@@ -243,6 +247,54 @@ export function loadListeningStats(): ListeningStats {
 export function saveListeningStats(stats: ListeningStats): void {
   if (typeof window === "undefined") return;
   localStorage.setItem(KEY_LISTENING_STATS, JSON.stringify(stats));
+}
+
+export function loadResumeEnabled(): boolean {
+  if (typeof window === "undefined") return true;
+  const val = localStorage.getItem(KEY_RESUME_ENABLED);
+  return val === null ? true : val === "1";
+}
+
+export function saveResumeEnabled(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(KEY_RESUME_ENABLED, enabled ? "1" : "0");
+}
+
+export function loadAutoResumePlayback(): boolean {
+  if (typeof window === "undefined") return false;
+  return localStorage.getItem(KEY_AUTO_RESUME_PLAY) === "1";
+}
+
+export function saveAutoResumePlayback(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(KEY_AUTO_RESUME_PLAY, enabled ? "1" : "0");
+}
+
+export function loadGaplessEnabled(): boolean {
+  if (typeof window === "undefined") return true;
+  const val = localStorage.getItem(KEY_GAPLESS_ENABLED);
+  return val === null ? true : val === "1";
+}
+
+export function saveGaplessEnabled(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(KEY_GAPLESS_ENABLED, enabled ? "1" : "0");
+}
+
+export function loadShuffleMode(): "random" | "balanced" | "favorites_first" {
+  if (typeof window === "undefined") return "balanced";
+  const val = localStorage.getItem(KEY_SHUFFLE_MODE);
+  if (val === "random" || val === "balanced" || val === "favorites_first") {
+    return val;
+  }
+  return "balanced";
+}
+
+export function saveShuffleMode(
+  mode: "random" | "balanced" | "favorites_first"
+): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(KEY_SHUFFLE_MODE, mode);
 }
 
 const VALID_SORT_KEYS: TrackSortKey[] = ["custom", "recent", "title", "artist"];

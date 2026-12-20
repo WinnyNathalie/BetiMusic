@@ -35,7 +35,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" data-theme="midnight" className={jakarta.variable} suppressHydrationWarning>
-      <body className="coastal-backdrop antialiased">{children}</body>
+      <body className="coastal-backdrop antialiased" suppressHydrationWarning>{children}</body>
     </html>
   );
 }

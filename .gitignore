@@ -6,6 +6,7 @@ out/
 .env.*.local
 .DS_Store
 *.log
+*.tsbuildinfo
 betimusic-library.json
 desktop/node_modules/
 desktop/dist/

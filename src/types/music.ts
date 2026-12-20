@@ -66,6 +66,7 @@ export interface CustomPlaylist {
   trackIds: string[];
   coverImage?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface JacketThemeSpec {

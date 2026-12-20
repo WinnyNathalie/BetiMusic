@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -15,11 +16,14 @@ namespace BetiMusicDesktop;
 public partial class MainWindow : Window
 {
     private readonly string _targetUrl;
+    private readonly string _allowedHost;
     private readonly Func<bool> _isQuitting;
     private readonly ConcurrentDictionary<string, TaskCompletionSource<LyricsResponse>> _lyricsPending = new();
     private bool _webReady;
 
     public event Action<DesktopState>? StateUpdated;
+    public event Action? DesktopConfigRequested;
+    public event Action<DesktopConfigPatch>? DesktopConfigUpdated;
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -29,14 +33,19 @@ public partial class MainWindow : Window
   if (window.betiDesktop) return;
   const cmdListeners = new Set();
   const lyrListeners = new Set();
+  const cfgListeners = new Set();
   window.__betiDispatchCommand = function(cmd) {
     cmdListeners.forEach((fn) => { try { fn(cmd); } catch {} });
   };
   window.__betiDispatchLyricsReq = function(req) {
     lyrListeners.forEach((fn) => { try { fn(req); } catch {} });
   };
+  window.__betiDispatchDesktopConfig = function(cfg) {
+    cfgListeners.forEach((fn) => { try { fn(cfg); } catch {} });
+  };
   window.betiDesktop = {
     isDesktop: true,
+    protocolVersion: 2,
     sendState: function(state) {
       try {
         window.chrome.webview.postMessage({ channel: 'state', data: state });
@@ -54,6 +63,20 @@ public partial class MainWindow : Window
       try {
         window.chrome.webview.postMessage({ channel: 'lyrics', data: payload });
       } catch {}
+    },
+    requestDesktopConfig: function() {
+      try {
+        window.chrome.webview.postMessage({ channel: 'getDesktopConfig' });
+      } catch {}
+    },
+    updateDesktopConfig: function(patch) {
+      try {
+        window.chrome.webview.postMessage({ channel: 'updateDesktopConfig', data: patch });
+      } catch {}
+    },
+    onDesktopConfig: function(fn) {
+      cfgListeners.add(fn);
+      return function() { cfgListeners.delete(fn); };
     }
   };
 })();
@@ -63,6 +86,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _targetUrl = targetUrl;
+        _allowedHost = Uri.TryCreate(targetUrl, UriKind.Absolute, out var parsed)
+            ? parsed.Host.ToLowerInvariant()
+            : "beti-music.vercel.app";
         _isQuitting = isQuitting;
 
         string iconPath = Path.Combine(AppContext.BaseDirectory, "assets", "icon.png");
@@ -108,6 +134,19 @@ public partial class MainWindow : Window
 
         await WebView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(BridgeInitScript);
         WebView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
+        WebView.CoreWebView2.NewWindowRequested += (_, args) =>
+        {
+            if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri) &&
+                (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+            {
+                args.Handled = true;
+                try
+                {
+                    Process.Start(new ProcessStartInfo(uri.ToString()) { UseShellExecute = true });
+                }
+                catch { }
+            }
+        };
 
         // Clear only HTTP disk cache on launch so Desktop always picks up latest Vercel deploys
         // while keeping PIN cookies, playlists, lyrics prefs, and offline saved songs intact.
@@ -124,8 +163,17 @@ public partial class MainWindow : Window
         WebView.Source = new Uri(_targetUrl);
     }
 
+    private bool IsAllowedOrigin(string? sourceUrl)
+    {
+        if (string.IsNullOrWhiteSpace(sourceUrl)) return false;
+        if (!Uri.TryCreate(sourceUrl, UriKind.Absolute, out var uri)) return false;
+        string host = uri.Host.ToLowerInvariant();
+        return host == _allowedHost || host == "localhost" || host == "127.0.0.1";
+    }
+
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
+        if (!IsAllowedOrigin(e.Source)) return;
         try
         {
             using var doc = JsonDocument.Parse(e.WebMessageAsJson);
@@ -154,8 +202,34 @@ public partial class MainWindow : Window
                     tcs.TrySetResult(resp ?? new LyricsResponse { Found = false, Error = "Empty response." });
                 }
             }
+            else if (channel == "getDesktopConfig")
+            {
+                DesktopConfigRequested?.Invoke();
+            }
+            else if (channel == "updateDesktopConfig" && root.TryGetProperty("data", out var cfgEl))
+            {
+                var patch = JsonSerializer.Deserialize<DesktopConfigPatch>(cfgEl.GetRawText());
+                if (patch != null)
+                {
+                    DesktopConfigUpdated?.Invoke(patch);
+                }
+            }
         }
         catch { }
+    }
+
+    public void SendDesktopConfig(object configPayload)
+    {
+        if (!_webReady || WebView.CoreWebView2 == null) return;
+        string json = JsonSerializer.Serialize(configPayload);
+        _ = Dispatcher.BeginInvoke(async () =>
+        {
+            try
+            {
+                await WebView.CoreWebView2.ExecuteScriptAsync($"window.__betiDispatchDesktopConfig && window.__betiDispatchDesktopConfig({json});");
+            }
+            catch { }
+        });
     }
 
     public void DispatchCommand(string type, object? payload)

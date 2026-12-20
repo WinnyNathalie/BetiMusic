@@ -14,6 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using BetiMusicDesktop.Services;
 using Forms = System.Windows.Forms;
 
 namespace BetiMusicDesktop;
@@ -27,6 +28,18 @@ public partial class IslandWindow : Window
     private readonly Action<string, object?> _sendCommand;
     private readonly Func<string, Task<LyricsResponse>> _fetchLyricsAsync;
     private readonly DispatcherTimer _clockTimer;
+    private readonly DispatcherTimer _fullscreenTimer;
+    private bool _hiddenForFullscreen;
+    private bool _userRequestedHide;
+
+    private const int GWL_EXSTYLE = -20;
+    private const int WS_EX_TRANSPARENT = 0x00000020;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 
     private ViewMode _mode = ViewMode.Compact;
     private int _pageIdx; // 0=Player, 1=Checklist, 2=Sound/Ambient, 3=Queue, 4=Sleep/Tools
@@ -41,10 +54,137 @@ public partial class IslandWindow : Window
 
     public bool IsMinimalNotch => _settings.MinimalNotch;
     public bool IsStickNotch => _settings.EdgeMode == "stick";
+    public IslandSettings CurrentSettings => _settings;
+
+    public void ApplyDesktopConfigPatch(DesktopConfigPatch patch)
+    {
+        if (patch.Opacity.HasValue)
+        {
+            _settings.Opacity = Math.Clamp(patch.Opacity.Value, 0.5, 1.0);
+        }
+        if (patch.AlwaysOnTop.HasValue)
+        {
+            _settings.AlwaysOnTop = patch.AlwaysOnTop.Value;
+        }
+        if (patch.AutoHideFullscreen.HasValue)
+        {
+            _settings.AutoHideFullscreen = patch.AutoHideFullscreen.Value;
+            if (!_settings.AutoHideFullscreen && _hiddenForFullscreen)
+            {
+                _hiddenForFullscreen = false;
+                if (!_userRequestedHide) Show();
+            }
+        }
+        if (patch.ClickThrough.HasValue)
+        {
+            _settings.ClickThrough = patch.ClickThrough.Value;
+        }
+        if (!string.IsNullOrWhiteSpace(patch.SizeScale))
+        {
+            _settings.SizeScale = patch.SizeScale;
+        }
+        if (!string.IsNullOrWhiteSpace(patch.MiniPreset))
+        {
+            _settings.MiniPreset = patch.MiniPreset;
+            _settings.MinimalNotch = patch.MiniPreset == "minimal_pill";
+            _lyricsMode = patch.MiniPreset == "lyrics_widget";
+            if (patch.MiniPreset == "album_card")
+            {
+                _mode = ViewMode.Expanded;
+                _pageIdx = 0;
+            }
+            else if (_mode == ViewMode.Expanded)
+            {
+                _mode = ViewMode.Compact;
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(patch.MonitorMode))
+        {
+            _settings.MonitorMode = patch.MonitorMode;
+        }
+        if (patch.TargetMonitorId != null)
+        {
+            _settings.TargetMonitorId = patch.TargetMonitorId;
+        }
+        if (patch.HotkeysEnabled.HasValue)
+        {
+            _settings.HotkeysEnabled = patch.HotkeysEnabled.Value;
+        }
+
+        IslandSettingsStore.Save(_settings);
+        ApplyNativeWindowOptions();
+        ApplyLayout(_mode);
+        UpdateCompactBarVisual();
+        RecalculateMonitorPlacement();
+        RenderState();
+        _sendCommand("syncTrayMenus", null);
+    }
+
+    public void ToggleClickThrough()
+    {
+        ApplyDesktopConfigPatch(new DesktopConfigPatch { ClickThrough = !_settings.ClickThrough });
+    }
+
+    public void SetUserHidden(bool hidden)
+    {
+        _userRequestedHide = hidden;
+        if (hidden) Hide();
+        else
+        {
+            _hiddenForFullscreen = false;
+            Show();
+        }
+    }
+
+    public void ApplyNativeWindowOptions()
+    {
+        Opacity = Math.Clamp(_settings.Opacity, 0.5, 1.0);
+        Topmost = _settings.AlwaysOnTop;
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                int style = GetWindowLong(hwnd, GWL_EXSTYLE);
+                if (_settings.ClickThrough) style |= WS_EX_TRANSPARENT;
+                else style &= ~WS_EX_TRANSPARENT;
+                SetWindowLong(hwnd, GWL_EXSTYLE, style);
+            }
+        }
+        catch { }
+    }
+
+    public void RecalculateMonitorPlacement()
+    {
+        try
+        {
+            var targetScreen = MonitorService.ResolveTargetScreen(_settings.MonitorMode, _settings.TargetMonitorId);
+            var wa = MonitorService.GetWorkAreaInDips(targetScreen);
+            double desiredLeft = Left;
+            double desiredTop = Top;
+            if (double.IsNaN(desiredLeft) || double.IsNaN(desiredTop) ||
+                desiredLeft < wa.Left - Width || desiredLeft > wa.Right ||
+                desiredTop < wa.Top - Height || desiredTop > wa.Bottom)
+            {
+                desiredLeft = wa.Left + (wa.Width - Math.Max(Width, 260)) / 2.0;
+                desiredTop = wa.Top + 10;
+            }
+            var (clampedLeft, clampedTop) = MonitorService.ClampToWorkArea(
+                desiredLeft,
+                desiredTop,
+                Math.Max(Width, 120),
+                Math.Max(Height, 36),
+                targetScreen);
+            Left = clampedLeft;
+            Top = clampedTop;
+        }
+        catch { }
+    }
 
     public void ToggleMinimalNotch()
     {
         _settings.MinimalNotch = !_settings.MinimalNotch;
+        _settings.MiniPreset = _settings.MinimalNotch ? "minimal_pill" : "control_bar";
         IslandSettingsStore.Save(_settings);
         ApplyLayout(_mode);
         UpdateCompactBarVisual();
@@ -150,11 +290,31 @@ public partial class IslandWindow : Window
         _clockTimer.Tick += (_, _) => UpdateClock();
         _clockTimer.Start();
 
+        _fullscreenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+        _fullscreenTimer.Tick += (_, _) =>
+        {
+            if (!_settings.AutoHideFullscreen || _userRequestedHide) return;
+            bool isFs = FullscreenDetector.IsAnotherAppFullscreen();
+            if (isFs && !_hiddenForFullscreen && IsVisible)
+            {
+                _hiddenForFullscreen = true;
+                Hide();
+            }
+            else if (!isFs && _hiddenForFullscreen)
+            {
+                _hiddenForFullscreen = false;
+                Show();
+            }
+        };
+        _fullscreenTimer.Start();
+
         Loaded += (_, _) =>
         {
             UpdateClock();
             PositionTopCenter();
+            ApplyNativeWindowOptions();
             ApplyLayout(ViewMode.Compact);
+            RecalculateMonitorPlacement();
             RenderState();
         };
 
@@ -179,7 +339,10 @@ public partial class IslandWindow : Window
 
     private void UpdateClock()
     {
-        ClockText.Text = DateTime.Now.ToString("ddd dd MMM yyyy  HH:mm", CultureInfo.InvariantCulture);
+        string baseClock = DateTime.Now.ToString("ddd dd MMM yyyy  HH:mm", CultureInfo.InvariantCulture);
+        ClockText.Text = !string.IsNullOrWhiteSpace(_state.FocusCountdown)
+            ? $"{baseClock}  ·  Focus {_state.FocusCountdown}"
+            : baseClock;
     }
 
     private static string FormatClockMinSec(double sec)
@@ -299,8 +462,15 @@ public partial class IslandWindow : Window
         UpdateDots();
 
         bool isChecklistExpanded = isExpanded && _pageIdx == 1;
-        double targetW = isDockedTop ? 96 : isDocked ? 22 : isMinimalCompact ? 248 : isCompact ? 408 : isSplitLyrics ? 604 : 464;
-        double targetH = isDockedTop ? 20 : isDocked ? 86 : isMinimalCompact ? (isTopNotch ? 36 : 44) : isCompact ? (isTopNotch ? 54 : 62) : isChecklistExpanded ? (isTopNotch ? 194 : 202) : (isTopNotch ? 160 : 168);
+        double scaleFactor = _settings.SizeScale == "compact"
+            ? 0.90
+            : _settings.SizeScale == "large"
+            ? 1.12
+            : 1.0;
+        double baseW = isDockedTop ? 96 : isDocked ? 22 : isMinimalCompact ? 248 : isCompact ? 408 : isSplitLyrics ? 604 : 464;
+        double baseH = isDockedTop ? 20 : isDocked ? 86 : isMinimalCompact ? (isTopNotch ? 36 : 44) : isCompact ? (isTopNotch ? 54 : 62) : isChecklistExpanded ? (isTopNotch ? 194 : 202) : (isTopNotch ? 160 : 168);
+        double targetW = isDocked ? baseW : Math.Round(baseW * scaleFactor);
+        double targetH = isDocked ? baseH : Math.Round(baseH * (scaleFactor == 1.0 ? 1.0 : (1.0 + (scaleFactor - 1.0) * 0.6)));
 
         var (wa, _, _) = GetCurrentWorkArea();
         double nextLeft = Left;
@@ -489,7 +659,10 @@ public partial class IslandWindow : Window
         else
         {
             _lastCompactLyricRendered = "";
-            CompactCenterText.Text = track != null ? track.Title : "No track selected";
+            string baseTitle = track != null ? track.Title : "No track selected";
+            CompactCenterText.Text = !string.IsNullOrWhiteSpace(_state.FocusCountdown)
+                ? $"{baseTitle}  ·  {_state.FocusCountdown}"
+                : baseTitle;
         }
 
         // In Minimal Notch or Live-Lyric compact mode, center text cleanly and reveal controls on hover
@@ -512,6 +685,7 @@ public partial class IslandWindow : Window
 
     private void RenderState()
     {
+        UpdateClock();
         var track = _state.CurrentTrack;
         bool hasTrack = track != null;
         bool isLocked = _hasReceivedState && !_state.Unlocked;

@@ -39,8 +39,11 @@ class BetiAudioEngine {
   private lowFilter: BiquadFilterNode | null = null;
   private midFilter: BiquadFilterNode | null = null;
   private highFilter: BiquadFilterNode | null = null;
+  private normalizationGain: GainNode | null = null;
   private fadeGain: GainNode | null = null;
+  private limiter: DynamicsCompressorNode | null = null;
   private currentPreset: EqPresetKey = "normal";
+  private currentNormalizationGain = 1;
 
   attach(audioEl: HTMLAudioElement): boolean {
     if (typeof window === "undefined") return false;
@@ -74,14 +77,26 @@ class BetiAudioEngine {
       high.type = "highshelf";
       high.frequency.value = 7500;
 
+      const normalizationGain = ctx.createGain();
+      normalizationGain.gain.value = this.currentNormalizationGain;
+
       const fadeGain = ctx.createGain();
       fadeGain.gain.value = 1;
 
-      source.connect(low);
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -1.0;
+      limiter.knee.value = 3.0;
+      limiter.ratio.value = 12.0;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.15;
+
+      source.connect(normalizationGain);
+      normalizationGain.connect(low);
       low.connect(mid);
       mid.connect(high);
       high.connect(fadeGain);
-      fadeGain.connect(ctx.destination);
+      fadeGain.connect(limiter);
+      limiter.connect(ctx.destination);
 
       this.ctx = ctx;
       this.source = source;
@@ -89,7 +104,9 @@ class BetiAudioEngine {
       this.lowFilter = low;
       this.midFilter = mid;
       this.highFilter = high;
+      this.normalizationGain = normalizationGain;
       this.fadeGain = fadeGain;
+      this.limiter = limiter;
 
       this.setPreset(this.currentPreset);
       if (ctx.state === "suspended") {
@@ -141,6 +158,34 @@ class BetiAudioEngine {
       this.fadeGain.gain.linearRampToValueAtTime(1, now + Math.max(0.1, durationSec));
     } catch {
       this.fadeGain.gain.value = 1;
+    }
+  }
+
+  setNormalizationGain(linearGain: number) {
+    const safe = Number.isFinite(linearGain)
+      ? Math.max(0.1, Math.min(4.0, linearGain))
+      : 1;
+    this.currentNormalizationGain = safe;
+    if (!this.ctx || !this.normalizationGain) return;
+    const now = this.ctx.currentTime;
+    try {
+      this.normalizationGain.gain.setTargetAtTime(safe, now, 0.05);
+    } catch {
+      this.normalizationGain.gain.value = safe;
+    }
+  }
+
+  async setOutputSinkId(deviceId: string): Promise<boolean> {
+    if (!this.ctx) return false;
+    const sinkCtx = this.ctx as AudioContext & {
+      setSinkId?: (sinkId: string) => Promise<void>;
+    };
+    if (typeof sinkCtx.setSinkId !== "function") return false;
+    try {
+      await sinkCtx.setSinkId(deviceId || "");
+      return true;
+    } catch {
+      return false;
     }
   }
 
