@@ -9,9 +9,34 @@ interface PinGateProps {
 }
 
 export function PinGate({ pinLength, onUnlocked }: PinGateProps) {
+  const [effectiveLength, setEffectiveLength] = useState(pinLength);
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    setEffectiveLength(pinLength);
+  }, [pinLength]);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/auth", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data: { unlocked?: boolean; pinLength?: number }) => {
+        if (!active) return;
+        if (data.unlocked) {
+          onUnlocked();
+          return;
+        }
+        if (typeof data.pinLength === "number" && data.pinLength >= 4) {
+          setEffectiveLength(data.pinLength);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [onUnlocked]);
 
   const submitPin = useCallback(
     async (candidate: string) => {
@@ -23,10 +48,17 @@ export function PinGate({ pinLength, onUnlocked }: PinGateProps) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ pin: candidate }),
         });
-        const data = (await res.json()) as { unlocked?: boolean; error?: string };
+        const data = (await res.json()) as {
+          unlocked?: boolean;
+          pinLength?: number;
+          error?: string;
+        };
         if (res.ok && data.unlocked) {
           onUnlocked();
         } else {
+          if (typeof data.pinLength === "number" && data.pinLength >= 4) {
+            setEffectiveLength(data.pinLength);
+          }
           setError(data.error || "Incorrect PIN.");
           setPin("");
         }
@@ -45,15 +77,15 @@ export function PinGate({ pinLength, onUnlocked }: PinGateProps) {
       if (submitting) return;
       setError("");
       setPin((prev) => {
-        if (prev.length >= pinLength) return prev;
+        if (prev.length >= effectiveLength) return prev;
         const next = prev + digit;
-        if (next.length === pinLength) {
+        if (next.length === effectiveLength) {
           void submitPin(next);
         }
         return next;
       });
     },
-    [pinLength, submitting, submitPin]
+    [effectiveLength, submitting, submitPin]
   );
 
   const removeDigit = useCallback(() => {
@@ -88,11 +120,11 @@ export function PinGate({ pinLength, onUnlocked }: PinGateProps) {
           BetiMusic
         </h1>
         <p className="text-xs text-[var(--text-secondary)] mt-1">
-          Enter your {pinLength}-digit PIN to unlock
+          Enter your {effectiveLength}-digit PIN to unlock
         </p>
 
         <div className="flex justify-center gap-3 my-6" aria-live="polite" aria-label="PIN digits entered">
-          {Array.from({ length: pinLength }).map((_, idx) => (
+          {Array.from({ length: effectiveLength }).map((_, idx) => (
             <span
               key={idx}
               className="w-3.5 h-3.5 rounded-full border-2 border-[#6F9FC8] transition-colors"

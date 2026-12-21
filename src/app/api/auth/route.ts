@@ -100,7 +100,11 @@ export async function POST(request: Request) {
       }
 
       return NextResponse.json(
-        { unlocked: false, error: "Incorrect PIN. Try again." },
+        {
+          unlocked: false,
+          pinLength: getPinLength(),
+          error: "Incorrect PIN. Try again.",
+        },
         { status: 401, headers: NO_STORE_HEADERS }
       );
     }
