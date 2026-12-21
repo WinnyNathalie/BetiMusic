@@ -154,6 +154,52 @@ export function loadIslandPos(): StoredIslandPos | null {
   }
 }
 
+export interface StoredWebIslandPrefs {
+  miniPreset: "minimal_pill" | "control_bar" | "album_card" | "lyrics_widget";
+  opacity: number;
+  sizeScale: "compact" | "normal" | "large";
+}
+
+const KEY_WEB_ISLAND_PREFS = "betimusic_web_island_prefs_v2";
+
+export function loadWebIslandPrefs(): StoredWebIslandPrefs {
+  if (typeof window === "undefined") {
+    return { miniPreset: "control_bar", opacity: 1, sizeScale: "normal" };
+  }
+  try {
+    const raw = localStorage.getItem(KEY_WEB_ISLAND_PREFS);
+    if (!raw) {
+      return { miniPreset: "control_bar", opacity: 1, sizeScale: "normal" };
+    }
+    const parsed = JSON.parse(raw) as Partial<StoredWebIslandPrefs>;
+    const preset =
+      parsed.miniPreset === "minimal_pill" ||
+      parsed.miniPreset === "control_bar" ||
+      parsed.miniPreset === "album_card" ||
+      parsed.miniPreset === "lyrics_widget"
+        ? parsed.miniPreset
+        : "control_bar";
+    const opacity =
+      typeof parsed.opacity === "number" && Number.isFinite(parsed.opacity)
+        ? Math.max(0.5, Math.min(1, parsed.opacity))
+        : 1;
+    const sizeScale =
+      parsed.sizeScale === "compact" ||
+      parsed.sizeScale === "normal" ||
+      parsed.sizeScale === "large"
+        ? parsed.sizeScale
+        : "normal";
+    return { miniPreset: preset, opacity, sizeScale };
+  } catch {
+    return { miniPreset: "control_bar", opacity: 1, sizeScale: "normal" };
+  }
+}
+
+export function saveWebIslandPrefs(prefs: StoredWebIslandPrefs): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(KEY_WEB_ISLAND_PREFS, JSON.stringify(prefs));
+}
+
 export function saveIslandPos(pos: StoredIslandPos | null): void {
   if (typeof window === "undefined") return;
   if (!pos) localStorage.removeItem(KEY_ISLAND_POS);
@@ -198,8 +244,10 @@ export function saveEqPreset(preset: EqPresetKey): void {
 
 export function loadCrossfadeSec(): number {
   if (typeof window === "undefined") return 2;
-  const val = Number(localStorage.getItem(KEY_CROSSFADE_SEC));
-  return val === 0 || val === 2 || val === 4 ? val : 2;
+  const raw = localStorage.getItem(KEY_CROSSFADE_SEC);
+  if (raw === null) return 2;
+  const val = Number(raw);
+  return Number.isFinite(val) && val >= 0 && val <= 12 ? Math.round(val) : 2;
 }
 
 export function saveCrossfadeSec(sec: number): void {

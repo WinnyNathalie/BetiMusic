@@ -11,6 +11,7 @@ import {
   type FocusSessionState,
 } from "@/features/focus/focusEngine";
 import type { AmbientMode, CustomPlaylist } from "@/types/music";
+import { ThemedSelect } from "../ui/ThemedSelect";
 
 interface FocusPanelViewProps {
   profiles: FocusProfile[];
@@ -240,74 +241,83 @@ export function FocusPanelView({
               />
             </label>
 
-            <label className="block space-y-1 text-xs">
-              <span className="text-[var(--text-secondary)] font-semibold">
+            <div className="space-y-1 text-xs">
+              <span className="block text-[var(--text-secondary)] font-semibold">
                 Playlist
               </span>
-              <select
+              <ThemedSelect
+                compact
+                className="w-full"
+                ariaLabel="Focus profile playlist"
                 value={editingProfile.playlistId || ""}
-                onChange={(e) =>
+                onChange={(val) =>
                   setEditingProfile({
                     ...editingProfile,
-                    playlistId: e.target.value || null,
+                    playlistId: val || null,
                   })
                 }
-                className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--hairline)] px-3 py-1.5 text-xs text-[var(--text-primary)]"
-              >
-                <option value="">Keep current queue</option>
-                <option value="all">All Tracks</option>
-                <option value="fav">Favorites</option>
-                {playlists.map((pl) => (
-                  <option key={pl.id} value={pl.id}>
-                    {pl.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={[
+                  { value: "", label: "Keep current queue" },
+                  { value: "all", label: "All Tracks" },
+                  { value: "fav", label: "Favorites" },
+                  ...playlists.map((pl) => ({
+                    value: pl.id,
+                    label: pl.name,
+                  })),
+                ]}
+              />
+            </div>
 
-            <label className="block space-y-1 text-xs">
-              <span className="text-[var(--text-secondary)] font-semibold">
+            <div className="space-y-1 text-xs">
+              <span className="block text-[var(--text-secondary)] font-semibold">
                 Ambient Layer
               </span>
-              <select
+              <ThemedSelect
+                compact
+                className="w-full"
+                ariaLabel="Focus profile ambient layer"
                 value={editingProfile.ambientMode}
-                onChange={(e) =>
+                onChange={(val) =>
                   setEditingProfile({
                     ...editingProfile,
-                    ambientMode: e.target.value as AmbientMode,
+                    ambientMode: val as AmbientMode,
                   })
                 }
-                className="w-full rounded-xl bg-[var(--surface-subtle)] border border-[var(--hairline)] px-3 py-1.5 text-xs text-[var(--text-primary)]"
-              >
-                <option value="off">Off</option>
-                <option value="rain">Rain</option>
-                <option value="waves">Ocean Waves</option>
-              </select>
-            </label>
+                options={[
+                  { value: "off", label: "Off" },
+                  { value: "rain", label: "Rain" },
+                  { value: "waves", label: "Ocean Waves" },
+                ]}
+              />
+            </div>
 
-            <label className="block space-y-1 text-xs">
-              <span className="text-[var(--text-secondary)] font-semibold">
+            <div className="space-y-1 text-xs">
+              <span className="block text-[var(--text-secondary)] font-semibold">
                 Timer Mode &amp; Minutes
               </span>
               <div className="flex gap-1.5">
-                <select
+                <ThemedSelect
+                  compact
+                  className="flex-1"
+                  ariaLabel="Focus profile timer mode"
                   value={editingProfile.timerMode}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     setEditingProfile({
                       ...editingProfile,
-                      timerMode: e.target.value as FocusTimerMode,
+                      timerMode: val as FocusTimerMode,
                     })
                   }
-                  className="flex-1 rounded-xl bg-[var(--surface-subtle)] border border-[var(--hairline)] px-2 py-1.5 text-xs text-[var(--text-primary)]"
-                >
-                  <option value="pomodoro">Pomodoro</option>
-                  <option value="custom">Custom</option>
-                  <option value="continuous">Continuous</option>
-                </select>
+                  options={[
+                    { value: "pomodoro", label: "Pomodoro" },
+                    { value: "custom", label: "Custom" },
+                    { value: "continuous", label: "Continuous" },
+                  ]}
+                />
                 <input
                   type="number"
                   min={1}
                   max={240}
+                  aria-label="Focus duration minutes"
                   value={editingProfile.focusMinutes}
                   onChange={(e) =>
                     setEditingProfile({
@@ -318,7 +328,7 @@ export function FocusPanelView({
                   className="w-20 rounded-xl bg-[var(--surface-subtle)] border border-[var(--hairline)] px-2 py-1.5 text-xs text-[var(--text-primary)]"
                 />
               </div>
-            </label>
+            </div>
           </div>
 
           <div className="flex items-center justify-between pt-2 border-t border-[var(--hairline)]">
@@ -395,19 +405,20 @@ export function FocusPanelView({
             ))}
 
             {session.mode !== "continuous" && (
-              <select
-                aria-label="Focus duration in minutes"
-                value={session.focusMinutes}
-                onChange={(e) => onChangeFocusMinutes(Number(e.target.value))}
-                className="min-h-[34px] rounded-xl bg-[var(--surface-panel)] border border-[var(--hairline)] px-2.5 text-xs font-semibold text-[var(--text-primary)]"
-              >
-                <option value={15}>15 min</option>
-                <option value={25}>25 min</option>
-                <option value={45}>45 min</option>
-                <option value={50}>50 min</option>
-                <option value={60}>60 min</option>
-                <option value={90}>90 min</option>
-              </select>
+              <ThemedSelect
+                compact
+                ariaLabel="Focus duration in minutes"
+                value={String(session.focusMinutes)}
+                onChange={(val) => onChangeFocusMinutes(Number(val))}
+                options={[
+                  { value: "15", label: "15 min" },
+                  { value: "25", label: "25 min" },
+                  { value: "45", label: "45 min" },
+                  { value: "50", label: "50 min" },
+                  { value: "60", label: "60 min" },
+                  { value: "90", label: "90 min" },
+                ]}
+              />
             )}
           </div>
         )}
@@ -513,21 +524,22 @@ export function FocusPanelView({
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-[11px] font-semibold text-[var(--text-secondary)]">
+            <span className="block text-[11px] font-semibold text-[var(--text-secondary)]">
               When session ends
-            </label>
-            <select
+            </span>
+            <ThemedSelect
+              compact
+              className="w-full"
+              ariaLabel="Action when focus session ends"
               value={session.endAction}
-              onChange={(e) =>
-                onChangeEndAction(e.target.value as FocusEndAction)
-              }
-              className="w-full rounded-xl bg-[var(--surface-panel)] border border-[var(--hairline)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-            >
-              <option value="fade_out">Fade out &amp; pause music</option>
-              <option value="pause">Pause music immediately</option>
-              <option value="stop_ambient">Stop ambient only</option>
-              <option value="continue">Keep playing</option>
-            </select>
+              onChange={(val) => onChangeEndAction(val as FocusEndAction)}
+              options={[
+                { value: "fade_out", label: "Fade out & pause music" },
+                { value: "pause", label: "Pause music immediately" },
+                { value: "stop_ambient", label: "Stop ambient only" },
+                { value: "continue", label: "Keep playing" },
+              ]}
+            />
           </div>
         </div>
 

@@ -4,6 +4,8 @@ export type MiniPlayerPresetKey =
   | "album_card"
   | "lyrics_widget";
 
+export type IslandSizeScale = "compact" | "normal" | "large";
+
 export type MonitorPlacementMode = "primary" | "specific" | "follow_active";
 
 export interface DesktopMonitorInfo {

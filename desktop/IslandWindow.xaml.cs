@@ -1633,12 +1633,82 @@ public partial class IslandWindow : Window
         _sendCommand("openMainWindow", null);
         e.Handled = true;
     }
-    private void OnPrevClick(object sender, RoutedEventArgs e) => _sendCommand("prev", null);
-    private void OnPlayPauseClick(object sender, RoutedEventArgs e) => _sendCommand("togglePlay", null);
-    private void OnNextClick(object sender, RoutedEventArgs e) => _sendCommand("next", null);
-    private void OnShuffleClick(object sender, RoutedEventArgs e) => _sendCommand("toggleShuffle", null);
-    private void OnRepeatClick(object sender, RoutedEventArgs e) => _sendCommand("toggleRepeat", null);
-    private void OnFavoriteClick(object sender, RoutedEventArgs e) => _sendCommand("toggleFavorite", null);
+    private void OnPrevClick(object sender, RoutedEventArgs e)
+    {
+        if (_state.CurrentTrack != null)
+        {
+            if (_state.CurrentTime > 3)
+            {
+                _state.CurrentTime = 0;
+            }
+            else if (_state.Queue.Count > 0)
+            {
+                int idx = _state.Queue.FindIndex(t => t.Id == _state.CurrentTrack.Id);
+                if (idx >= 0)
+                {
+                    _state.CurrentTrack = _state.Queue[(idx - 1 + _state.Queue.Count) % _state.Queue.Count];
+                    _state.CurrentTime = 0;
+                }
+            }
+            _state.IsPlaying = true;
+            RenderState();
+        }
+        _sendCommand("prev", null);
+    }
+
+    private void OnPlayPauseClick(object sender, RoutedEventArgs e)
+    {
+        if (_state.CurrentTrack != null)
+        {
+            _state.IsPlaying = !_state.IsPlaying;
+            RenderState();
+        }
+        _sendCommand("togglePlay", null);
+    }
+
+    private void OnNextClick(object sender, RoutedEventArgs e)
+    {
+        if (_state.CurrentTrack != null)
+        {
+            if (!_state.IsShuffle && _state.Queue.Count > 0)
+            {
+                int idx = _state.Queue.FindIndex(t => t.Id == _state.CurrentTrack.Id);
+                if (idx >= 0)
+                {
+                    _state.CurrentTrack = _state.Queue[(idx + 1) % _state.Queue.Count];
+                    _state.CurrentTime = 0;
+                }
+            }
+            _state.IsPlaying = true;
+            _state.IsBuffering = true;
+            RenderState();
+        }
+        _sendCommand("next", null);
+    }
+
+    private void OnShuffleClick(object sender, RoutedEventArgs e)
+    {
+        _state.IsShuffle = !_state.IsShuffle;
+        RenderState();
+        _sendCommand("toggleShuffle", null);
+    }
+
+    private void OnRepeatClick(object sender, RoutedEventArgs e)
+    {
+        _state.IsRepeat = !_state.IsRepeat;
+        RenderState();
+        _sendCommand("toggleRepeat", null);
+    }
+
+    private void OnFavoriteClick(object sender, RoutedEventArgs e)
+    {
+        if (_state.CurrentTrack != null)
+        {
+            _state.IsFavorite = !_state.IsFavorite;
+            RenderState();
+        }
+        _sendCommand("toggleFavorite", null);
+    }
     private void OnSaveOfflineClick(object sender, RoutedEventArgs e) => _sendCommand("toggleOffline", null);
     private void OnOpenMainClick(object sender, RoutedEventArgs e) => _sendCommand("openMainWindow", null);
     private void OnCollapseClick(object sender, RoutedEventArgs e) => ApplyLayout(ViewMode.Compact);

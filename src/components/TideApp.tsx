@@ -30,6 +30,7 @@ import {
   loadSortMode,
   loadTheme,
   loadVolume,
+  loadWebIslandPrefs,
   saveAmbientVolume,
   saveAutoResumePlayback,
   saveCleanTitles,
@@ -46,6 +47,8 @@ import {
   saveSortMode,
   saveTheme,
   saveVolume,
+  saveWebIslandPrefs,
+  type StoredWebIslandPrefs,
 } from "@/lib/storage";
 import { audioEngine } from "@/lib/audioEngine";
 import { ensureV1ToV2Migration } from "@/data/repositories/migration";
@@ -274,6 +277,11 @@ export function TideApp() {
   const tracksRef = useRef<DriveTrack[]>([]);
   const isPlayingRef = useRef(false);
   const resumeEnabledRef = useRef(true);
+  const offlineIdsRef = useRef<string[]>([]);
+  const playReqSeqRef = useRef(0);
+  const lastUiTimeRef = useRef(0);
+  const lastBridgePushMsRef = useRef(0);
+  const lastBridgeSigRef = useRef("");
   const tombstonesRef = useRef<{
     favorites: Record<string, string>;
     playlists: Record<string, string>;
@@ -329,6 +337,12 @@ export function TideApp() {
   const [desktopSettingsOpen, setDesktopSettingsOpen] = useState(false);
   const [desktopConfig, setDesktopConfig] =
     useState<DesktopConfigSnapshot | null>(null);
+  const [webIslandPrefs, setWebIslandPrefs] = useState<StoredWebIslandPrefs>({
+    miniPreset: "control_bar",
+    opacity: 1,
+    sizeScale: "normal",
+  });
+  const [islandResetToken, setIslandResetToken] = useState(0);
   const [loopA, setLoopA] = useState<number | null>(null);
   const [loopB, setLoopB] = useState<number | null>(null);
   const [offlineOnly, setOfflineOnly] = useState(false);
@@ -407,6 +421,7 @@ export function TideApp() {
     setAutoResumePlayback(loadAutoResumePlayback());
     setGaplessEnabled(loadGaplessEnabled());
     setShuffleMode(loadShuffleMode());
+    setWebIslandPrefs(loadWebIslandPrefs());
     setListeningStats(loadListeningStats());
     setFavorites(loadFavorites());
     setPlaylists(loadPlaylists());
@@ -624,6 +639,9 @@ export function TideApp() {
   useEffect(() => {
     resumeEnabledRef.current = resumeEnabled;
   }, [resumeEnabled]);
+  useEffect(() => {
+    offlineIdsRef.current = offlineIds;
+  }, [offlineIds]);
 
   const formatSyncError = (raw?: string): string => {
     if (!raw) return "Drive sync failed";
@@ -1514,6 +1532,9 @@ export function TideApp() {
       });
 
       setCurrentTrack(track);
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+      lastUiTimeRef.current = 0;
       setCurrentTime(0);
       setDuration(0);
       setIsBuffering(true);
@@ -1522,27 +1543,48 @@ export function TideApp() {
       audioEngine.attach(audio);
       audioEngine.setPreset(eqPreset);
 
-      void resolveAudioSrc(track).then((src) => {
-        if (!audioRef.current) return;
-        audioRef.current.src = src;
-        audioRef.current.playbackRate = playbackRate;
-        audioRef.current.load();
+      const seq = ++playReqSeqRef.current;
+      const startAudioWithSrc = (src: string) => {
+        if (seq !== playReqSeqRef.current || !audioRef.current) return;
+        const el = audioRef.current;
+        el.src = src;
+        el.playbackRate = playbackRate;
         if (crossfadeSec > 0) {
           audioEngine.fadeInFrom(0.08, Math.min(1.5, crossfadeSec));
         } else {
           audioEngine.resetGain();
         }
-        audioRef.current
-          .play()
+        el.play()
           .then(() => {
+            if (seq !== playReqSeqRef.current) return;
+            isPlayingRef.current = true;
             setIsPlaying(true);
             setIsBuffering(false);
           })
           .catch(() => {
+            if (seq !== playReqSeqRef.current) return;
+            isPlayingRef.current = false;
             setIsPlaying(false);
             setIsBuffering(false);
           });
-      });
+      };
+
+      const preloadedUrl = gaplessPreloaderRef.current?.consumeIfMatches(track.id);
+      if (preloadedUrl) {
+        if (activeBlobUrlRef.current && activeBlobUrlRef.current !== preloadedUrl) {
+          URL.revokeObjectURL(activeBlobUrlRef.current);
+        }
+        activeBlobUrlRef.current = preloadedUrl.startsWith("blob:") ? preloadedUrl : null;
+        startAudioWithSrc(preloadedUrl);
+      } else if (!offlineIdsRef.current.includes(track.id)) {
+        if (activeBlobUrlRef.current) {
+          URL.revokeObjectURL(activeBlobUrlRef.current);
+          activeBlobUrlRef.current = null;
+        }
+        startAudioWithSrc(`/api/stream/${encodeURIComponent(track.id)}`);
+      } else {
+        void resolveAudioSrc(track).then(startAudioWithSrc);
+      }
     },
     [
       activeQueue.length,
@@ -1554,6 +1596,7 @@ export function TideApp() {
       eqPreset,
       playbackRate,
       crossfadeSec,
+      volume,
     ]
   );
 
@@ -1645,31 +1688,71 @@ export function TideApp() {
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio || !currentTrack) return;
-    if (audio.paused) {
+    if (audio.paused && !isPlayingRef.current) {
+      const seq = ++playReqSeqRef.current;
+      isPlayingRef.current = true;
+      setIsPlaying(true);
       setContinueBanner(null);
       audioEngine.attach(audio);
       audioEngine.setPreset(eqPreset);
       audioEngine.resetGain();
       audio.playbackRate = playbackRate;
-      if (!audio.src) {
-        audio.src = `/api/stream/${encodeURIComponent(currentTrack.id)}`;
-        audio.load();
-      }
       if (!eventRecorderRef.current?.hasActiveTrack()) {
         eventRecorderRef.current?.startAttempt(currentTrack, activeFilter);
       }
       eventRecorderRef.current?.setPlaying(true, audio.currentTime);
-      audio
-        .play()
-        .then(() => setIsPlaying(true))
-        .catch(() => setIsPlaying(false));
+
+      const startPlay = () => {
+        if (seq !== playReqSeqRef.current || !audioRef.current) return;
+        if (audioRef.current.readyState < 3) {
+          setIsBuffering(true);
+        }
+        audioRef.current
+          .play()
+          .then(() => {
+            if (seq !== playReqSeqRef.current) return;
+            isPlayingRef.current = true;
+            setIsPlaying(true);
+            setIsBuffering(false);
+          })
+          .catch(() => {
+            if (seq !== playReqSeqRef.current) return;
+            isPlayingRef.current = false;
+            setIsPlaying(false);
+            setIsBuffering(false);
+          });
+      };
+
+      if (!audio.src) {
+        setIsBuffering(true);
+        if (offlineIdsRef.current.includes(currentTrack.id)) {
+          void resolveAudioSrc(currentTrack).then((src) => {
+            if (seq !== playReqSeqRef.current || !audioRef.current) return;
+            audioRef.current.src = src;
+            startPlay();
+          });
+          return;
+        }
+        audio.src = `/api/stream/${encodeURIComponent(currentTrack.id)}`;
+      }
+      startPlay();
     } else {
+      ++playReqSeqRef.current;
+      isPlayingRef.current = false;
       audio.pause();
       setIsPlaying(false);
+      setIsBuffering(false);
       eventRecorderRef.current?.setPlaying(false, audio.currentTime);
       persistPlaybackProgress(currentTrack, audio.currentTime, true);
     }
-  }, [currentTrack, activeFilter, persistPlaybackProgress, eqPreset, playbackRate]);
+  }, [
+    currentTrack,
+    activeFilter,
+    persistPlaybackProgress,
+    resolveAudioSrc,
+    eqPreset,
+    playbackRate,
+  ]);
 
   const queuePlayNext = useCallback(
     (track: DriveTrack) => {
@@ -1789,6 +1872,7 @@ export function TideApp() {
     const audio = audioRef.current;
     if (audio && audio.currentTime > 3) {
       audio.currentTime = 0;
+      lastUiTimeRef.current = 0;
       setCurrentTime(0);
       return;
     }
@@ -1806,6 +1890,7 @@ export function TideApp() {
       crossfaderRef.current?.cancel(audio, volume);
       crossfadeTriggeredForRef.current = "";
       audio.currentTime = sec;
+      lastUiTimeRef.current = sec;
       setCurrentTime(sec);
       lastAudioSecRef.current = sec;
       eventRecorderRef.current?.onSeek(sec);
@@ -1871,9 +1956,12 @@ export function TideApp() {
         e.preventDefault();
         togglePlay();
       } else if (e.key === "ArrowRight" && !inInput && audioRef.current) {
-        handleSeek(Math.min(duration, currentTime + 5));
+        const dur = audioRef.current.duration || 0;
+        const cur = audioRef.current.currentTime || 0;
+        handleSeek(dur > 0 ? Math.min(dur, cur + 5) : cur + 5);
       } else if (e.key === "ArrowLeft" && !inInput && audioRef.current) {
-        handleSeek(Math.max(0, currentTime - 5));
+        const cur = audioRef.current.currentTime || 0;
+        handleSeek(Math.max(0, cur - 5));
       } else if (e.key.toLowerCase() === "f" && !inInput && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         setFocusOpen((v) => !v);
@@ -1890,8 +1978,6 @@ export function TideApp() {
     unlocked,
     togglePlay,
     handleSeek,
-    duration,
-    currentTime,
     artistFilter,
     expandedPlaylistId,
     playlistModalOpen,
@@ -1961,29 +2047,71 @@ export function TideApp() {
     return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
   }, [focusSession, focusNowMs]);
 
+  const bridgeCurrentTrack = useMemo(
+    () =>
+      currentTrack
+        ? {
+            ...currentTrack,
+            title: formatTrackTitle(currentTrack.title, cleanTitles),
+          }
+        : null,
+    [currentTrack, cleanTitles]
+  );
+
+  const bridgeQueue = useMemo(
+    () =>
+      activeQueue.slice(0, 18).map((item) => ({
+        ...item,
+        title: formatTrackTitle(item.title, cleanTitles),
+      })),
+    [activeQueue, cleanTitles]
+  );
+
   // Bridge live player state & commands to BetiMusic Windows Desktop Floating Island
   useEffect(() => {
     const bridge = getDesktopBridge();
     if (!bridge) return;
-    const mappedCurrent = currentTrack
-      ? {
-          ...currentTrack,
-          title: formatTrackTitle(currentTrack.title, cleanTitles),
-        }
-      : null;
-    const mappedQueue = activeQueue.slice(0, 18).map((item) => ({
-      ...item,
-      title: formatTrackTitle(item.title, cleanTitles),
-    }));
+    const isFav = Boolean(currentTrack && favorites.includes(currentTrack.id));
+    const isTrackOff = Boolean(currentTrack && offlineIds.includes(currentTrack.id));
+    const isSavingOff = Boolean(currentTrack && savingOfflineId === currentTrack.id);
+    const structSig = [
+      unlocked ? 1 : 0,
+      currentTrack?.id ?? "",
+      cleanTitles ? 1 : 0,
+      activeQueue.length,
+      activeQueue[0]?.id ?? "",
+      isPlaying ? 1 : 0,
+      isBuffering ? 1 : 0,
+      isShuffle ? 1 : 0,
+      isRepeat ? 1 : 0,
+      isFav ? 1 : 0,
+      volume.toFixed(2),
+      sleepRemainingSec ?? "",
+      ambientMode,
+      ambientVolume.toFixed(2),
+      offlineSupported ? 1 : 0,
+      isTrackOff ? 1 : 0,
+      isSavingOff ? 1 : 0,
+      activeFocusCountdown ?? "",
+    ].join("|");
+
+    const now = performance.now();
+    const sigChanged = structSig !== lastBridgeSigRef.current;
+    if (!sigChanged && now - lastBridgePushMsRef.current < 250) {
+      return;
+    }
+    lastBridgeSigRef.current = structSig;
+    lastBridgePushMsRef.current = now;
+
     bridge.sendState({
       unlocked,
-      currentTrack: mappedCurrent,
-      queue: mappedQueue,
+      currentTrack: bridgeCurrentTrack,
+      queue: bridgeQueue,
       isPlaying,
       isBuffering,
       isShuffle,
       isRepeat,
-      isFavorite: Boolean(currentTrack && favorites.includes(currentTrack.id)),
+      isFavorite: isFav,
       currentTime,
       duration,
       volume,
@@ -1991,8 +2119,8 @@ export function TideApp() {
       ambientMode,
       ambientVolume,
       offlineSupported,
-      isTrackOffline: Boolean(currentTrack && offlineIds.includes(currentTrack.id)),
-      isSavingOffline: Boolean(currentTrack && savingOfflineId === currentTrack.id),
+      isTrackOffline: isTrackOff,
+      isSavingOffline: isSavingOff,
       focusCountdown: activeFocusCountdown,
     });
   }, [
@@ -2000,6 +2128,8 @@ export function TideApp() {
     currentTrack,
     cleanTitles,
     activeQueue,
+    bridgeCurrentTrack,
+    bridgeQueue,
     isPlaying,
     isBuffering,
     isShuffle,
@@ -2568,6 +2698,23 @@ export function TideApp() {
     setDesktopConfig((prev) => (prev ? { ...prev, ...clean } : prev));
   }, []);
 
+  const handleUpdateWebIslandPrefs = useCallback(
+    (patch: Partial<StoredWebIslandPrefs>) => {
+      setWebIslandPrefs((prev) => {
+        const next: StoredWebIslandPrefs = { ...prev, ...patch };
+        saveWebIslandPrefs(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleResetWebIslandPosition = useCallback(() => {
+    setIslandResetToken((n) => n + 1);
+    setStatusMsg("Dynamic Island position reset");
+    setTimeout(() => setStatusMsg(""), 2000);
+  }, []);
+
   const handleEndFocusSession = () => {
     const profile = focusProfiles.find((p) => p.id === activeFocusProfileId);
     const idle = createIdleFocusSession(profile);
@@ -2904,6 +3051,8 @@ export function TideApp() {
         audioOutputs={audioOutputs}
         selectedOutputId={selectedOutputId}
         isDesktopShell={isDesktopShell}
+        desktopConfig={desktopConfig}
+        webIslandPrefs={webIslandPrefs}
         loadingTracks={loadingTracks}
         cloudSyncEnabled={cloudSyncEnabled}
         cloudSyncError={cloudSyncError}
@@ -2926,6 +3075,9 @@ export function TideApp() {
         onSelectAudioOutput={(id) => void handleSelectAudioOutput(id)}
         onOpenDownloads={() => handleNavSelect("downloads")}
         onOpenDesktopSettings={() => setDesktopSettingsOpen(true)}
+        onUpdateDesktopConfig={handleUpdateDesktopConfig}
+        onUpdateWebIslandPrefs={handleUpdateWebIslandPrefs}
+        onResetWebIslandPosition={handleResetWebIslandPosition}
         onBackupRestored={handleBackupRestored}
         onResolveSyncConflict={handleResolveSyncConflict}
         onSync={() => {
@@ -2999,6 +3151,8 @@ export function TideApp() {
         audioOutputs={audioOutputs}
         selectedOutputId={selectedOutputId}
         isDesktopShell={isDesktopShell}
+        desktopConfig={desktopConfig}
+        webIslandPrefs={webIslandPrefs}
         loadingTracks={loadingTracks}
         cloudSyncEnabled={cloudSyncEnabled}
         cloudSyncError={cloudSyncError}
@@ -3021,6 +3175,9 @@ export function TideApp() {
         onSelectAudioOutput={(id) => void handleSelectAudioOutput(id)}
         onOpenDownloads={() => handleNavSelect("downloads")}
         onOpenDesktopSettings={() => setDesktopSettingsOpen(true)}
+        onUpdateDesktopConfig={handleUpdateDesktopConfig}
+        onUpdateWebIslandPrefs={handleUpdateWebIslandPrefs}
+        onResetWebIslandPosition={handleResetWebIslandPosition}
         onBackupRestored={handleBackupRestored}
         onResolveSyncConflict={handleResolveSyncConflict}
         onSync={() => {
@@ -3047,12 +3204,16 @@ export function TideApp() {
           const el = e.currentTarget;
           const t = el.currentTime;
           const dur = el.duration || 0;
-          setCurrentTime(t);
+          if (t === 0 || Math.abs(t - lastUiTimeRef.current) >= 0.25) {
+            lastUiTimeRef.current = t;
+            setCurrentTime(t);
+          }
           persistPlaybackProgress(currentTrack, t, false);
 
           // 1. A-B Section Loop
           if (loopA !== null && loopB !== null && t >= loopB) {
             el.currentTime = loopA;
+            lastUiTimeRef.current = loopA;
             setCurrentTime(loopA);
             lastAudioSecRef.current = loopA;
             return;
@@ -3167,9 +3328,16 @@ export function TideApp() {
               Math.max(0, dur - 2)
             );
             e.currentTarget.currentTime = target;
+            lastUiTimeRef.current = target;
             setCurrentTime(target);
             pendingResumeTimeRef.current = null;
           }
+        }}
+        onPlaying={() => {
+          setIsBuffering(false);
+          isPlayingRef.current = true;
+          setIsPlaying(true);
+          eventRecorderRef.current?.setBuffering(false, audioRef.current?.currentTime);
         }}
         onWaiting={() => {
           setIsBuffering(true);
@@ -4604,6 +4772,10 @@ export function TideApp() {
         isSavingOffline={Boolean(currentTrack && savingOfflineId === currentTrack.id)}
         onToggleTrackOffline={() => void handleToggleCurrentTrackOffline()}
         focusCountdown={activeFocusCountdown}
+        islandPreset={webIslandPrefs.miniPreset}
+        islandOpacity={webIslandPrefs.opacity}
+        islandSize={webIslandPrefs.sizeScale}
+        resetPosToken={islandResetToken}
       />
       )}
 
@@ -4778,6 +4950,8 @@ export function TideApp() {
         audioOutputs={audioOutputs}
         selectedOutputId={selectedOutputId}
         isDesktopShell={isDesktopShell}
+        desktopConfig={desktopConfig}
+        webIslandPrefs={webIslandPrefs}
         loadingTracks={loadingTracks}
         cloudSyncEnabled={cloudSyncEnabled}
         cloudSyncError={cloudSyncError}
@@ -4800,6 +4974,9 @@ export function TideApp() {
         onSelectAudioOutput={(id) => void handleSelectAudioOutput(id)}
         onOpenDownloads={() => handleNavSelect("downloads")}
         onOpenDesktopSettings={() => setDesktopSettingsOpen(true)}
+        onUpdateDesktopConfig={handleUpdateDesktopConfig}
+        onUpdateWebIslandPrefs={handleUpdateWebIslandPrefs}
+        onResetWebIslandPosition={handleResetWebIslandPosition}
         onBackupRestored={handleBackupRestored}
         onResolveSyncConflict={handleResolveSyncConflict}
         onSync={() => {

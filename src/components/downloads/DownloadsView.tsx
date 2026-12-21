@@ -5,6 +5,7 @@ import type { DownloadManagerSnapshot } from "@/features/downloads/downloadManag
 import { formatTrackTitle } from "@/lib/trackDisplay";
 import type { DriveTrack } from "@/types/music";
 import { PlayIcon } from "../Icons";
+import { ThemedSelect } from "../ui/ThemedSelect";
 
 interface DownloadsViewProps {
   snapshot: DownloadManagerSnapshot;
@@ -100,20 +101,22 @@ export function DownloadsView({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <label className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1.5">
-              <span>Limit:</span>
-              <select
-                value={snapshot.storage.softLimitMb}
-                onChange={(e) => onChangeSoftLimitMb(Number(e.target.value))}
-                className="rounded-lg bg-[var(--surface-panel)] border border-[var(--hairline)] px-2 py-1 text-xs text-[var(--text-primary)]"
-              >
-                <option value={250}>250 MB</option>
-                <option value={500}>500 MB</option>
-                <option value={1000}>1 GB</option>
-                <option value={2000}>2 GB</option>
-                <option value={5000}>5 GB</option>
-              </select>
-            </label>
+            <span className="text-[11px] text-[var(--text-secondary)]">
+              Limit:
+            </span>
+            <ThemedSelect
+              compact
+              ariaLabel="Offline storage soft limit"
+              value={String(snapshot.storage.softLimitMb)}
+              onChange={(val) => onChangeSoftLimitMb(Number(val))}
+              options={[
+                { value: "250", label: "250 MB" },
+                { value: "500", label: "500 MB" },
+                { value: "1000", label: "1 GB" },
+                { value: "2000", label: "2 GB" },
+                { value: "5000", label: "5 GB" },
+              ]}
+            />
           </div>
         </div>
 

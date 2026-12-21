@@ -125,7 +125,10 @@ public partial class MainWindow : Window
         );
         Directory.CreateDirectory(userDataFolder);
 
-        var env = await CoreWebView2Environment.CreateAsync(null, userDataFolder);
+        var envOptions = new CoreWebView2EnvironmentOptions(
+            "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows"
+        );
+        var env = await CoreWebView2Environment.CreateAsync(null, userDataFolder, envOptions);
         await WebView.EnsureCoreWebView2Async(env);
 
         WebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AmbientMode, DriveTrack } from "@/types/music";
+import type { IslandSizeScale, MiniPlayerPresetKey } from "@/types/bridge";
 import {
   loadIslandPos,
   loadLyricsPref,
@@ -88,6 +89,10 @@ interface DynamicIslandProps {
   isSavingOffline?: boolean;
   onToggleTrackOffline?: () => void;
   focusCountdown?: string | null;
+  islandPreset?: MiniPlayerPresetKey;
+  islandOpacity?: number;
+  islandSize?: IslandSizeScale;
+  resetPosToken?: number;
 }
 
 function formatClock(sec: number): string {
@@ -182,6 +187,10 @@ export function DynamicIsland({
   isSavingOffline = false,
   onToggleTrackOffline,
   focusCountdown = null,
+  islandPreset = "control_bar",
+  islandOpacity = 1,
+  islandSize = "normal",
+  resetPosToken = 0,
 }: DynamicIslandProps) {
   const [mode, setMode] = useState<IslandMode>("compact");
   const [pageIdx, setPageIdx] = useState(0); // 0=Player, 1=Sound/Ambient, 2=Queue, 3=Sleep
@@ -246,6 +255,27 @@ export function DynamicIsland({
       if (saved.hiddenSide) setHiddenSide(saved.hiddenSide);
     }
   }, [clampPoint]);
+
+  useEffect(() => {
+    if (islandPreset === "album_card") {
+      setMode("expanded");
+      setPageIdx(0);
+      setLyricsOn(false);
+    } else if (islandPreset === "lyrics_widget") {
+      setLyricsOn(true);
+      setMode((prev) => (prev === "hidden" ? "compact" : prev));
+    } else {
+      setLyricsOn(false);
+      setMode((prev) => (prev === "expanded" ? "compact" : prev));
+    }
+  }, [islandPreset]);
+
+  useEffect(() => {
+    if (resetPosToken <= 0) return;
+    saveIslandPos(null);
+    setCoords(null);
+    setMode(islandPreset === "album_card" ? "expanded" : "compact");
+  }, [resetPosToken, islandPreset]);
 
   const clampCoords = useCallback(() => {
     const el = islandRef.current;
@@ -679,10 +709,17 @@ export function DynamicIsland({
         }
       : {};
 
-  const customStyle: React.CSSProperties =
-    mode !== "hidden" && coords
+  const scaleFactor =
+    islandSize === "compact" ? "0.92" : islandSize === "large" ? "1.08" : undefined;
+  const clampedOpacity = Math.max(0.5, Math.min(1, islandOpacity));
+
+  const customStyle: React.CSSProperties = {
+    ...(mode !== "hidden" && coords
       ? { left: `${coords.x}px`, top: `${coords.y}px` }
-      : {};
+      : {}),
+    ...(clampedOpacity < 0.995 ? { opacity: clampedOpacity } : {}),
+    ...(scaleFactor ? { scale: scaleFactor } : {}),
+  };
 
   if (mode === "hidden") {
     return (
@@ -913,7 +950,7 @@ export function DynamicIsland({
           </button>
 
           <div className="flex items-center gap-0.5 shrink-0">
-            {!showCompactLiveLyric && (
+            {!showCompactLiveLyric && islandPreset !== "minimal_pill" && (
               <button
                 type="button"
                 onClick={onPrev}
@@ -945,7 +982,7 @@ export function DynamicIsland({
             >
               {isPlaying ? <PauseIcon size={12} /> : <PlayIcon size={12} />}
             </button>
-            {!showCompactLiveLyric && (
+            {!showCompactLiveLyric && islandPreset !== "minimal_pill" && (
               <button
                 type="button"
                 onClick={onNext}

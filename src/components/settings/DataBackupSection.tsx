@@ -12,10 +12,30 @@ import {
 } from "@/features/backup/backupService";
 
 interface DataBackupSectionProps {
+  isLightTheme?: boolean;
   onRestored: (message: string) => void;
 }
 
-export function DataBackupSection({ onRestored }: DataBackupSectionProps) {
+function formatSnapshotLabel(reason: string): string {
+  const clean = reason.trim();
+  const map: Record<string, string> = {
+    pre_v2_migration: "Automatic upgrade backup",
+    v1_to_v2_migration: "Automatic upgrade backup",
+    pre_backup_replace: "Saved before full restore",
+    pre_backup_merge: "Saved before merge restore",
+    pre_snapshot_restore: "Saved before rollback",
+    manual_safety_snapshot: "Manual safety backup",
+  };
+  if (map[clean]) return map[clean];
+  return clean
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+export function DataBackupSection({
+  isLightTheme = false,
+  onRestored,
+}: DataBackupSectionProps) {
   const [includeHistory, setIncludeHistory] = useState(true);
   const [preview, setPreview] = useState<BackupPreview | null>(null);
   const [restoreMode, setRestoreMode] = useState<"merge" | "replace">("merge");
@@ -53,7 +73,7 @@ export function DataBackupSection({ onRestored }: DataBackupSectionProps) {
       URL.revokeObjectURL(url);
       setFeedback({
         kind: "ok",
-        text: `Exported ${filename} (secrets & audio blobs excluded).`,
+        text: `Downloaded ${filename}. PINs and audio files are never included.`,
       });
     } catch (err) {
       setFeedback({
@@ -78,13 +98,13 @@ export function DataBackupSection({ onRestored }: DataBackupSectionProps) {
       if (!parsed.valid) {
         setFeedback({
           kind: "error",
-          text: parsed.error || "Backup file failed validation.",
+          text: parsed.error || "Selected file is not a valid BetiMusic backup.",
         });
       }
     } catch {
       setFeedback({
         kind: "error",
-        text: "Could not read selected file.",
+        text: "Could not read the selected file.",
       });
     }
   };
@@ -103,10 +123,10 @@ export function DataBackupSection({ onRestored }: DataBackupSectionProps) {
       if (!result.ok) {
         setFeedback({
           kind: "error",
-          text: result.error || "Restore failed; previous state preserved.",
+          text: result.error || "Restore failed. Your existing data was kept.",
         });
       } else {
-        const msg = `Restored ${result.restoredPlaylists} playlists & ${result.restoredFavorites} favorites (${restoreMode}). Safety snapshot saved.`;
+        const msg = `Restored ${result.restoredPlaylists} playlists and ${result.restoredFavorites} favorites (${restoreMode}).`;
         setFeedback({ kind: "ok", text: msg });
         setPreview(null);
         setConfirmReplace(false);
@@ -129,14 +149,14 @@ export function DataBackupSection({ onRestored }: DataBackupSectionProps) {
     try {
       const result = await restoreFromSafetySnapshot(snapshot);
       if (result.ok) {
-        const msg = `Restored safety snapshot (${result.restoredPlaylists} playlists, ${result.restoredFavorites} favorites).`;
+        const msg = `Restored automatic backup (${result.restoredPlaylists} playlists, ${result.restoredFavorites} favorites).`;
         setFeedback({ kind: "ok", text: msg });
         await refreshSnapshots();
         onRestored(msg);
       } else {
         setFeedback({
           kind: "error",
-          text: result.error || "Could not restore snapshot.",
+          text: result.error || "Could not restore backup.",
         });
       }
     } finally {
@@ -144,60 +164,80 @@ export function DataBackupSection({ onRestored }: DataBackupSectionProps) {
     }
   };
 
+  const warnTextClass = isLightTheme ? "text-[#7C4A03]" : "text-[#F6D28B]";
+  const errTextClass = isLightTheme ? "text-[#9B2C38]" : "text-[#F7B2BA]";
+  const okBannerClass = isLightTheme
+    ? "bg-emerald-700/10 border-emerald-700/30 text-[#166534]"
+    : "bg-emerald-500/12 border-emerald-400/30 text-[#9EE6B8]";
+  const errBannerClass = isLightTheme
+    ? "bg-rose-700/10 border-rose-700/30 text-[#9B2C38]"
+    : "bg-rose-500/12 border-rose-400/30 text-[#F7B2BA]";
+
   return (
-    <div className="pt-3 border-t border-[var(--hairline)] space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <span className="block text-xs font-semibold text-[var(--text-secondary)]">
-          Data &amp; Backup (v2)
-        </span>
-        <span className="text-[10.5px] text-[var(--text-secondary)]">
-          No PINs or audio files exported
-        </span>
+    <section
+      aria-labelledby="settings-backup-heading"
+      className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-4 space-y-3"
+    >
+      <div>
+        <h3
+          id="settings-backup-heading"
+          className="text-xs font-bold text-[var(--text-primary)]"
+        >
+          Backup &amp; Restore
+        </h3>
+        <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+          Save your playlists, favorites, and song edits as a JSON file, or restore them on another device.
+        </p>
       </div>
 
-      <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
-        <input
-          type="checkbox"
-          checked={includeHistory}
-          onChange={(e) => setIncludeHistory(e.target.checked)}
-          className="rounded border-[var(--hairline)]"
-        />
-        <span>Include listening history in export</span>
-      </label>
-
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <button
           type="button"
           onClick={handleExport}
           disabled={busy}
-          className="min-h-[40px] px-3 rounded-xl bg-[var(--nav-active-bg)] text-[var(--nav-active-text)] text-xs font-bold hover:opacity-90 disabled:opacity-50"
+          className="min-h-[44px] px-3.5 rounded-xl bg-[var(--nav-active-bg)] text-[var(--nav-active-text)] text-xs font-bold hover:opacity-90 disabled:opacity-50"
         >
-          Export Backup JSON
+          Download Backup
         </button>
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={busy}
-          className="min-h-[40px] px-3 rounded-xl subtle-btn text-xs font-semibold text-[var(--text-primary)]"
+          className="min-h-[44px] px-3.5 rounded-xl subtle-btn text-xs font-semibold text-[var(--text-primary)]"
         >
-          Import / Restore...
+          Restore from File
         </button>
         <input
           ref={fileInputRef}
+          id="settings-backup-file-input"
           type="file"
           accept=".json,application/json"
           onChange={handleFileSelected}
           className="hidden"
-          aria-label="Select backup JSON file"
+          aria-label="Choose backup JSON file"
         />
       </div>
 
+      <label
+        htmlFor="settings-backup-include-history"
+        className="min-h-[36px] flex items-center gap-2.5 text-xs text-[var(--text-secondary)] select-none"
+      >
+        <input
+          id="settings-backup-include-history"
+          type="checkbox"
+          checked={includeHistory}
+          onChange={(e) => setIncludeHistory(e.target.checked)}
+          className="w-4 h-4 rounded border-[var(--hairline)] accent-[var(--nav-active-bg)]"
+        />
+        <span>Include listening history when downloading backup</span>
+      </label>
+
       {preview && preview.valid && (
-        <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-3 space-y-2.5">
+        <div className="rounded-xl border border-[var(--hairline)] bg-black/10 p-3.5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold text-[var(--text-primary)]">
-              Backup Preview{" "}
-              {preview.migratedFromV1 ? "(Migrated from v1)" : "(v2)"}
+              Ready to Restore
+              {preview.migratedFromV1 ? " (Upgraded from older format)" : ""}
             </span>
             <button
               type="button"
@@ -205,7 +245,7 @@ export function DataBackupSection({ onRestored }: DataBackupSectionProps) {
                 setPreview(null);
                 setConfirmReplace(false);
               }}
-              className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className="min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               Cancel
             </button>
@@ -214,54 +254,58 @@ export function DataBackupSection({ onRestored }: DataBackupSectionProps) {
           <div className="grid grid-cols-2 gap-1.5 text-[11px] text-[var(--text-secondary)]">
             <span>Playlists: {preview.counts.playlists}</span>
             <span>Favorites: {preview.counts.favorites}</span>
-            <span>Metadata edits: {preview.counts.metadataOverrides}</span>
+            <span>Song edits: {preview.counts.metadataOverrides}</span>
             <span>Focus profiles: {preview.counts.focusProfiles}</span>
-            <span>History events: {preview.counts.listeningEvents}</span>
-            <span>Smart playlists: {preview.counts.smartPlaylists}</span>
           </div>
 
           {preview.conflicts.overlappingPlaylistIds > 0 && (
-            <p className="text-[11px] text-amber-300">
-              {preview.conflicts.overlappingPlaylistIds} existing playlist(s)
-              match IDs in this backup.
+            <p className={`text-[11px] font-medium ${warnTextClass}`}>
+              {preview.conflicts.overlappingPlaylistIds} playlist(s) in this file match ones you already have.
             </p>
           )}
 
-          <div className="grid grid-cols-2 gap-1.5">
+          <div
+            role="radiogroup"
+            aria-label="Restore mode"
+            className="grid grid-cols-2 gap-2"
+          >
             <button
               type="button"
+              role="radio"
+              aria-checked={restoreMode === "merge"}
               onClick={() => {
                 setRestoreMode("merge");
                 setConfirmReplace(false);
               }}
-              className={`min-h-[34px] rounded-lg text-xs font-semibold ${
+              className={`min-h-[44px] px-2.5 rounded-xl text-xs font-semibold ${
                 restoreMode === "merge"
                   ? "bg-[var(--nav-active-bg)] text-[var(--nav-active-text)] font-bold"
                   : "subtle-btn text-[var(--text-primary)]"
               }`}
             >
-              Merge
+              Merge with Current
             </button>
             <button
               type="button"
+              role="radio"
+              aria-checked={restoreMode === "replace"}
               onClick={() => {
                 setRestoreMode("replace");
                 setConfirmReplace(false);
               }}
-              className={`min-h-[34px] rounded-lg text-xs font-semibold ${
+              className={`min-h-[44px] px-2.5 rounded-xl text-xs font-semibold ${
                 restoreMode === "replace"
-                  ? "bg-rose-500/80 text-white font-bold"
+                  ? "bg-[#B83342] text-white font-bold"
                   : "subtle-btn text-[var(--text-primary)]"
               }`}
             >
-              Replace
+              Replace Current
             </button>
           </div>
 
           {confirmReplace && restoreMode === "replace" && (
-            <p className="text-[11px] text-rose-300">
-              Replace will overwrite current playlists and favorites after
-              creating an automatic safety snapshot. Click again to confirm.
+            <p className={`text-[11px] font-medium ${errTextClass}`}>
+              Replace overwrites your current playlists and favorites (a recovery point is saved automatically first). Click below to confirm.
             </p>
           )}
 
@@ -269,13 +313,15 @@ export function DataBackupSection({ onRestored }: DataBackupSectionProps) {
             type="button"
             onClick={handleApplyRestore}
             disabled={busy}
-            className="w-full min-h-[38px] rounded-xl bg-[var(--nav-active-bg)] text-[var(--nav-active-text)] text-xs font-bold"
+            className="w-full min-h-[44px] rounded-xl bg-[var(--nav-active-bg)] text-[var(--nav-active-text)] text-xs font-bold"
           >
             {busy
               ? "Restoring..."
               : confirmReplace && restoreMode === "replace"
-              ? "Confirm Replace & Restore"
-              : `Apply Restore (${restoreMode})`}
+              ? "Confirm Full Replace"
+              : restoreMode === "merge"
+              ? "Merge Backup Now"
+              : "Replace with Backup"}
           </button>
         </div>
       )}
@@ -283,10 +329,8 @@ export function DataBackupSection({ onRestored }: DataBackupSectionProps) {
       {feedback && (
         <p
           role="status"
-          className={`text-xs rounded-xl px-3 py-2 border ${
-            feedback.kind === "ok"
-              ? "bg-emerald-500/10 border-emerald-400/30 text-emerald-200"
-              : "bg-rose-500/10 border-rose-400/30 text-rose-200"
+          className={`text-xs font-medium rounded-xl px-3 py-2.5 border ${
+            feedback.kind === "ok" ? okBannerClass : errBannerClass
           }`}
         >
           {feedback.text}
@@ -294,38 +338,48 @@ export function DataBackupSection({ onRestored }: DataBackupSectionProps) {
       )}
 
       {snapshots.length > 0 && (
-        <div className="space-y-1.5">
-          <span className="block text-[11px] font-semibold text-[var(--text-secondary)]">
-            Local Safety Snapshots (last {snapshots.length} of 5)
-          </span>
-          <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+        <details className="group pt-1 border-t border-[var(--hairline)]">
+          <summary className="min-h-[44px] list-none flex items-center justify-between gap-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] select-none">
+            <span>Automatic Recovery Points ({snapshots.length})</span>
+            <span
+              aria-hidden="true"
+              className="text-[11px] transition-transform group-open:rotate-180"
+            >
+              &#9662;
+            </span>
+          </summary>
+          <div className="space-y-2 pt-1.5 max-h-44 overflow-y-auto shelf-scroll pr-0.5">
             {snapshots.map((snap) => (
               <div
                 key={snap.snapshotId}
-                className="flex items-center justify-between gap-2 rounded-xl bg-[var(--surface-subtle)] border border-[var(--hairline)] px-3 py-2"
+                className="flex items-center justify-between gap-2.5 rounded-xl bg-black/10 border border-[var(--hairline)] px-3 py-2"
               >
                 <div className="min-w-0">
-                  <p className="text-[11px] font-semibold text-[var(--text-primary)] truncate">
-                    {snap.reason}
+                  <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                    {formatSnapshotLabel(snap.reason)}
                   </p>
-                  <p className="text-[10px] text-[var(--text-secondary)]">
-                    {new Date(snap.createdAt).toLocaleString()} ·{" "}
-                    {snap.payload.playlists.length} playlists
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    {new Date(snap.createdAt).toLocaleDateString()}{" "}
+                    {new Date(snap.createdAt).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}{" "}
+                    &middot; {snap.payload.playlists.length} playlists
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => handleRestoreSnapshot(snap)}
                   disabled={busy}
-                  className="shrink-0 min-h-[30px] px-2.5 rounded-lg subtle-btn text-[11px] font-semibold text-[var(--text-primary)]"
+                  className="shrink-0 min-h-[44px] px-3 rounded-xl subtle-btn text-xs font-semibold text-[var(--text-primary)]"
                 >
                   Restore
                 </button>
               </div>
             ))}
           </div>
-        </div>
+        </details>
       )}
-    </div>
+    </section>
   );
 }

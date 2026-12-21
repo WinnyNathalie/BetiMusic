@@ -7,6 +7,7 @@ import type {
   MiniPlayerPresetKey,
   MonitorPlacementMode,
 } from "@/types/bridge";
+import { ThemedSelect } from "../ui/ThemedSelect";
 
 interface DesktopSettingsModalProps {
   open: boolean;
@@ -260,22 +261,20 @@ export function DesktopSettingsModal({
               </div>
 
               {config.monitorMode === "specific" && config.monitors.length > 0 && (
-                <select
-                  aria-label="Target monitor"
+                <ThemedSelect
+                  ariaLabel="Target monitor"
                   value={config.targetMonitorId}
-                  onChange={(e) =>
-                    onUpdate({ targetMonitorId: e.target.value })
+                  onChange={(nextId) =>
+                    onUpdate({ targetMonitorId: nextId })
                   }
-                  className="w-full rounded-xl bg-[var(--surface-panel)] border border-[var(--hairline)] px-3 py-2 text-xs text-[var(--text-primary)]"
-                >
-                  {config.monitors.map((mon) => (
-                    <option key={mon.id} value={mon.id}>
-                      {mon.name} ({mon.width}x{mon.height} @{" "}
-                      {Math.round(mon.dpiScale * 100)}%)
-                      {mon.primary ? " - Primary" : ""}
-                    </option>
-                  ))}
-                </select>
+                  options={config.monitors.map((mon) => ({
+                    value: mon.id,
+                    label: `${mon.name}${mon.primary ? " (Primary)" : ""}`,
+                    subtitle: `${mon.width}x{mon.height} · ${Math.round(
+                      mon.dpiScale * 100
+                    )}% scale`,
+                  }))}
+                />
               )}
             </div>
 

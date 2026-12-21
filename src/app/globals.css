@@ -31,6 +31,10 @@
   --island-accent-ink: #0A131F;
 
   --modal-bg: rgba(17, 30, 47, 0.92);
+  --dropdown-bg: #101D2E;
+  --switch-on-bg: #4A7FA8;
+  --switch-off-bg: rgba(8, 15, 25, 0.55);
+  --switch-off-knob: rgba(242, 239, 233, 0.72);
   --surface-panel: var(--modal-bg);
   --focus-ring: #D8CBB2;
 }
@@ -65,6 +69,10 @@
   --island-accent-ink: #101519;
 
   --modal-bg: rgba(22, 30, 37, 0.94);
+  --dropdown-bg: #161F27;
+  --switch-on-bg: #4A7FA8;
+  --switch-off-bg: rgba(10, 14, 18, 0.58);
+  --switch-off-knob: rgba(239, 236, 230, 0.72);
   --focus-ring: #6F9FC8;
 }
 
@@ -98,6 +106,10 @@
   --island-accent-ink: #171412;
 
   --modal-bg: rgba(32, 28, 25, 0.94);
+  --dropdown-bg: #211C19;
+  --switch-on-bg: #8E775B;
+  --switch-off-bg: rgba(14, 12, 10, 0.58);
+  --switch-off-knob: rgba(242, 237, 230, 0.72);
   --focus-ring: #D8CBB2;
 }
 
@@ -131,6 +143,10 @@
   --island-accent-ink: #0E1712;
 
   --modal-bg: rgba(19, 31, 24, 0.94);
+  --dropdown-bg: #132018;
+  --switch-on-bg: #4F7D5D;
+  --switch-off-bg: rgba(8, 14, 11, 0.58);
+  --switch-off-knob: rgba(241, 243, 236, 0.72);
   --focus-ring: #CFDDC2;
 }
 
@@ -164,6 +180,10 @@
   --island-accent-ink: #170F14;
 
   --modal-bg: rgba(31, 20, 27, 0.94);
+  --dropdown-bg: #21141C;
+  --switch-on-bg: #9C5A74;
+  --switch-off-bg: rgba(14, 8, 11, 0.58);
+  --switch-off-knob: rgba(246, 238, 241, 0.72);
   --focus-ring: #E5C4CE;
 }
 
@@ -197,6 +217,10 @@
   --island-accent-ink: #0D161D;
 
   --modal-bg: rgba(18, 30, 40, 0.94);
+  --dropdown-bg: #12202A;
+  --switch-on-bg: #3F7B91;
+  --switch-off-bg: rgba(8, 14, 19, 0.58);
+  --switch-off-knob: rgba(238, 244, 247, 0.72);
   --focus-ring: #A6D1DC;
 }
 
@@ -230,6 +254,10 @@
   --island-accent-ink: #0A131F;
 
   --modal-bg: rgba(246, 243, 238, 0.92);
+  --dropdown-bg: #F6F3EE;
+  --switch-on-bg: #243B55;
+  --switch-off-bg: rgba(36, 59, 85, 0.18);
+  --switch-off-knob: #FFFFFF;
   --focus-ring: #16263A;
 }
 
@@ -263,6 +291,10 @@
   --island-accent-ink: #1C140F;
 
   --modal-bg: rgba(250, 246, 240, 0.94);
+  --dropdown-bg: #FAF6F0;
+  --switch-on-bg: #4A3628;
+  --switch-off-bg: rgba(74, 54, 40, 0.18);
+  --switch-off-knob: #FFFFFF;
   --focus-ring: #4A3628;
 }
 
@@ -280,6 +312,20 @@
     font-family: var(--font-jakarta), "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
     overflow-x: hidden;
     transition: background-color 240ms ease, color 240ms ease;
+  }
+
+  button,
+  a[href],
+  summary,
+  select,
+  input,
+  label[for],
+  [role="button"],
+  [role="switch"],
+  [role="radio"],
+  [role="tab"] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
 
   button:not(:disabled),
@@ -349,10 +395,16 @@
   background-color: var(--surface-subtle);
   border: 1px solid var(--hairline);
   color: var(--text-primary);
+  transition: background-color 110ms ease, border-color 110ms ease, transform 90ms ease;
 }
 
 .subtle-btn:hover:not(:disabled) {
   background-color: var(--surface-hover);
+}
+
+.subtle-btn:active:not(:disabled) {
+  background-color: var(--surface-hover);
+  transform: scale(0.98);
 }
 
 .clean-select {
@@ -760,7 +812,12 @@ input[type="range"].nai-seek::-webkit-slider-thumb {
 .eq-playing .eq-bar:nth-child(3) { animation: eqWave 0.75s ease-in-out 0.24s infinite; }
 
 .track-row {
-  transition: background-color 160ms ease, border-color 160ms ease;
+  transition: background-color 110ms ease, border-color 110ms ease, transform 90ms ease;
+}
+
+.track-row:active {
+  background-color: var(--surface-hover);
+  transform: scale(0.996);
 }
 
 .track-row-active {
@@ -784,6 +841,8 @@ input[type="range"].nai-seek::-webkit-slider-thumb {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .subtle-btn,
+  .track-row,
   .jacket-wrap,
   .jacket-card,
   .vinyl-disc,
@@ -794,5 +853,6 @@ input[type="range"].nai-seek::-webkit-slider-thumb {
   .nai-island {
     animation: none !important;
     transition: none !important;
+    transform: none !important;
   }
 }

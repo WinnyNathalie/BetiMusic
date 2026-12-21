@@ -9,6 +9,7 @@ import {
 import { formatTrackTitle } from "@/lib/trackDisplay";
 import type { DriveTrack } from "@/types/music";
 import { PlayIcon, ShuffleIcon } from "../Icons";
+import { ThemedSelect } from "../ui/ThemedSelect";
 
 interface SmartPlaylistsViewProps {
   tracks: DriveTrack[];
@@ -179,19 +180,21 @@ export function SmartPlaylistsView({
             aria-label="Filter smart playlist by artist"
             className="flex-1 min-w-[160px] max-w-xs rounded-xl bg-[var(--surface-panel)] border border-[var(--hairline)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
           />
-          <label className="text-xs text-[var(--text-secondary)] flex items-center gap-1.5">
+          <div className="text-xs text-[var(--text-secondary)] flex items-center gap-1.5">
             <span>Limit:</span>
-            <select
-              value={limit}
-              onChange={(e) => setLimit(Number(e.target.value))}
-              className="rounded-lg bg-[var(--surface-panel)] border border-[var(--hairline)] px-2 py-1 text-xs text-[var(--text-primary)]"
-            >
-              <option value={15}>15</option>
-              <option value={25}>25</option>
-              <option value={50}>50</option>
-              <option value={100}>100</option>
-            </select>
-          </label>
+            <ThemedSelect
+              compact
+              ariaLabel="Smart playlist track limit"
+              value={String(limit)}
+              onChange={(val) => setLimit(Number(val))}
+              options={[
+                { value: "15", label: "15 tracks" },
+                { value: "25", label: "25 tracks" },
+                { value: "50", label: "50 tracks" },
+                { value: "100", label: "100 tracks" },
+              ]}
+            />
+          </div>
         </div>
 
         {/* Track List or Clear Empty Explanation */}

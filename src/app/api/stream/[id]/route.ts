@@ -3,7 +3,7 @@ import { isSessionUnlocked } from "@/lib/auth";
 import { isTrackAuthorizedInLibrary } from "@/lib/drive";
 
 const DRIVE_ID_PATTERN = /^[a-zA-Z0-9_-]{10,80}$/;
-const STREAM_TIMEOUT_MS = 25_000;
+const STREAM_CONNECT_TIMEOUT_MS = 18_000;
 
 function isAllowedAudioContentType(contentType: string | null): boolean {
   if (!contentType) return true;
@@ -38,14 +38,6 @@ export async function GET(
     );
   }
 
-  const authorized = await isTrackAuthorizedInLibrary(id);
-  if (!authorized) {
-    return NextResponse.json(
-      { error: "Track is not in the configured library." },
-      { status: 404 }
-    );
-  }
-
   const rangeHeader = request.headers.get("range");
   const upstreamHeaders: Record<string, string> = {};
   if (rangeHeader && /^bytes=\d*-\d*(,\s*\d*-\d*)*$/i.test(rangeHeader.trim())) {
@@ -56,12 +48,34 @@ export async function GET(
     id
   )}?alt=media&key=${encodeURIComponent(apiKey)}`;
 
+  const connectController = new AbortController();
+  const connectTimer = setTimeout(() => {
+    connectController.abort();
+  }, STREAM_CONNECT_TIMEOUT_MS);
+
   try {
-    const upstream = await fetch(upstreamUrl, {
+    // Launch Drive library membership verification and upstream media connection concurrently
+    // so cold starts avoid sequential double round-trips; abort upstream immediately if unauthorized.
+    const upstreamPromise = fetch(upstreamUrl, {
       headers: upstreamHeaders,
       cache: "no-store",
-      signal: AbortSignal.timeout(STREAM_TIMEOUT_MS),
+      signal: connectController.signal,
     });
+    upstreamPromise.catch(() => undefined);
+
+    const authorized = await isTrackAuthorizedInLibrary(id);
+    if (!authorized) {
+      clearTimeout(connectTimer);
+      connectController.abort();
+      void upstreamPromise.then((res) => res.body?.cancel().catch(() => undefined));
+      return NextResponse.json(
+        { error: "Track is not in the configured library." },
+        { status: 404 }
+      );
+    }
+
+    const upstream = await upstreamPromise;
+    clearTimeout(connectTimer);
 
     if (upstream.status === 416) {
       const headers = new Headers();
@@ -102,6 +116,7 @@ export async function GET(
       headers: responseHeaders,
     });
   } catch {
+    clearTimeout(connectTimer);
     return NextResponse.json(
       { error: "Upstream audio stream timed out or failed." },
       { status: 504 }
