@@ -3,7 +3,18 @@ import type { DriveTrack } from "@/types/music";
 const AUDIO_EXTENSIONS = /\.(mp3|m4a|wav|ogg|flac|aac|opus|webm)$/i;
 const MAX_DRIVE_PAGES = 100; // Up to 20,000 tracks safely
 const DRIVE_FETCH_TIMEOUT_MS = 15000;
-const MEMBERSHIP_CACHE_TTL_MS = 60_000;
+const MEMBERSHIP_CACHE_TTL_MS = 300_000; // 5 minutes
+
+interface AuthorizedCacheState {
+  folderId: string;
+  ids: Set<string>;
+  fetchedAt: number;
+  expiresAt: number;
+}
+
+const globalForDriveCache = globalThis as typeof globalThis & {
+  __betiAuthorizedDriveCache?: AuthorizedCacheState | null;
+};
 
 interface GoogleDriveFile {
   id: string;
@@ -27,12 +38,6 @@ export interface DriveTrackFetchResult {
   truncated: boolean;
   pagesFetched: number;
 }
-
-let cachedAuthorizedIds: {
-  folderId: string;
-  ids: Set<string>;
-  expiresAt: number;
-} | null = null;
 
 export function parseTrackFilename(filename: string): {
   title: string;
@@ -139,10 +144,12 @@ export async function fetchDriveAudioTracksWithMeta(): Promise<DriveTrackFetchRe
     pagesFetched += 1;
   } while (pageToken && pagesFetched < MAX_DRIVE_PAGES);
 
-  cachedAuthorizedIds = {
+  const now = Date.now();
+  globalForDriveCache.__betiAuthorizedDriveCache = {
     folderId,
     ids: seenIds,
-    expiresAt: Date.now() + MEMBERSHIP_CACHE_TTL_MS,
+    fetchedAt: now,
+    expiresAt: now + MEMBERSHIP_CACHE_TTL_MS,
   };
 
   return {
@@ -168,56 +175,29 @@ export async function isTrackAuthorizedInLibrary(
   const folderId = extractFolderId(process.env.GOOGLE_DRIVE_FOLDER_ID);
   if (!apiKey || !folderId) return false;
 
-  if (
-    cachedAuthorizedIds &&
-    cachedAuthorizedIds.folderId === folderId &&
-    cachedAuthorizedIds.expiresAt > Date.now() &&
-    cachedAuthorizedIds.ids.has(fileId)
-  ) {
-    return true;
+  const now = Date.now();
+  const cached = globalForDriveCache.__betiAuthorizedDriveCache;
+  if (cached && cached.folderId === folderId && cached.expiresAt > now) {
+    if (cached.ids.has(fileId)) {
+      return true;
+    }
+    // If cache is older than 15s, refresh once in case a new song was just uploaded
+    if (now - cached.fetchedAt < 15_000) {
+      return false;
+    }
   }
 
   try {
-    const params = new URLSearchParams({
-      key: apiKey,
-      fields: "id,name,mimeType,parents,trashed",
-      supportsAllDrives: "true",
-    });
-    const res = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
-        fileId
-      )}?${params.toString()}`,
-      {
-        cache: "no-store",
-        signal: AbortSignal.timeout(8000),
-      }
+    await fetchDriveAudioTracksWithMeta();
+    const refreshed = globalForDriveCache.__betiAuthorizedDriveCache;
+    return Boolean(
+      refreshed && refreshed.folderId === folderId && refreshed.ids.has(fileId)
     );
-    if (!res.ok) return false;
-
-    const file = (await res.json()) as GoogleDriveFile;
-    if (file.trashed) return false;
-    const inConfiguredFolder =
-      Array.isArray(file.parents) && file.parents.includes(folderId);
-    const isAudio =
-      Boolean(file.mimeType?.startsWith("audio/")) ||
-      AUDIO_EXTENSIONS.test(file.name || "");
-
-    if (inConfiguredFolder && isAudio) {
-      if (
-        cachedAuthorizedIds &&
-        cachedAuthorizedIds.folderId === folderId &&
-        cachedAuthorizedIds.expiresAt > Date.now()
-      ) {
-        cachedAuthorizedIds.ids.add(fileId);
-      }
-      return true;
-    }
-    return false;
   } catch {
     return false;
   }
 }
 
 export function clearDriveMembershipCache(): void {
-  cachedAuthorizedIds = null;
+  globalForDriveCache.__betiAuthorizedDriveCache = null;
 }

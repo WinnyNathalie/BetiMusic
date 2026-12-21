@@ -22,7 +22,7 @@ export function PinGate({ pinLength, onUnlocked }: PinGateProps) {
     let active = true;
     fetch("/api/auth", { cache: "no-store" })
       .then((res) => res.json())
-      .then((data: { unlocked?: boolean; pinLength?: number }) => {
+      .then((data: { unlocked?: boolean; pinLength?: number; misconfigured?: boolean; error?: string }) => {
         if (!active) return;
         if (data.unlocked) {
           onUnlocked();
@@ -30,6 +30,9 @@ export function PinGate({ pinLength, onUnlocked }: PinGateProps) {
         }
         if (typeof data.pinLength === "number" && data.pinLength >= 4) {
           setEffectiveLength(data.pinLength);
+        }
+        if (data.misconfigured && data.error) {
+          setError(data.error);
         }
       })
       .catch(() => {});

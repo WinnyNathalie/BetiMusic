@@ -27,7 +27,7 @@ export async function GET() {
         unlocked: false,
         pinLength: 6,
         misconfigured: true,
-        error: "Server authentication is not properly configured.",
+        error: config.reason || "Server authentication is not properly configured.",
       },
       { status: 503, headers: NO_STORE_HEADERS }
     );
@@ -49,7 +49,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         unlocked: false,
-        error: "Server authentication is not properly configured.",
+        error: config.reason || "Server authentication is not properly configured.",
       },
       { status: 503, headers: NO_STORE_HEADERS }
     );
