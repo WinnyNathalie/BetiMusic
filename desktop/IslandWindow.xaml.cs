@@ -87,7 +87,7 @@ public partial class IslandWindow : Window
         {
             _settings.MiniPreset = patch.MiniPreset;
             _settings.MinimalNotch = patch.MiniPreset == "minimal_pill";
-            _lyricsMode = patch.MiniPreset == "lyrics_widget";
+            _lyricsMode = !_state.External && patch.MiniPreset == "lyrics_widget";
             if (patch.MiniPreset == "album_card")
             {
                 _mode = ViewMode.Expanded;
@@ -127,6 +127,24 @@ public partial class IslandWindow : Window
     public void ToggleClickThrough()
     {
         ApplyDesktopConfigPatch(new DesktopConfigPatch { ClickThrough = !_settings.ClickThrough });
+    }
+
+    private bool _mediaIdle;
+
+    public void SetStandalone(bool standalone)
+    {
+        if (!standalone) return;
+        OpenOnlineButton.Visibility = OpenOnlineMenu.Visibility = Visibility.Collapsed;
+        ArtworkFrame.ToolTip = "Standalone";
+        ArtworkFrame.IsHitTestVisible = false;
+    }
+
+    public void SetMediaIdle(bool idle)
+    {
+        if (_mediaIdle == idle) return;
+        _mediaIdle = idle;
+        if (idle) Hide();
+        else if (!_userRequestedHide && !_hiddenForFullscreen) Show();
     }
 
     public void SetUserHidden(bool hidden)
@@ -297,7 +315,7 @@ public partial class IslandWindow : Window
         _fullscreenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
         _fullscreenTimer.Tick += (_, _) =>
         {
-            if (!_settings.AutoHideFullscreen || _userRequestedHide) return;
+            if (!_settings.AutoHideFullscreen || _userRequestedHide || _mediaIdle) return;
             bool isFs = FullscreenDetector.IsAnotherAppFullscreen();
             if (isFs && !_hiddenForFullscreen && IsVisible)
             {
@@ -644,6 +662,9 @@ public partial class IslandWindow : Window
             "Offline" => System.Windows.Media.Brushes.MediumAquamarine,
             "Cached" => System.Windows.Media.Brushes.LightSkyBlue,
             "Streaming" => System.Windows.Media.Brushes.SandyBrown,
+            "Spotify" => System.Windows.Media.Brushes.LightGreen,
+            "YouTube" => System.Windows.Media.Brushes.Salmon,
+            _ when _state.External && track != null => BrushCoastal,
             _ => null
         };
         CompactSource.Visibility = ExpandedSource.Visibility =
@@ -678,7 +699,7 @@ public partial class IslandWindow : Window
         else
         {
             _lastCompactLyricRendered = "";
-            string baseTitle = track != null ? track.Title : "No track selected";
+            string baseTitle = track != null ? track.Title : _state.External ? "Waiting for media" : "No track selected";
             CompactCenterText.Text = !string.IsNullOrWhiteSpace(_state.FocusCountdown)
                 ? $"{baseTitle}  ·  {_state.FocusCountdown}"
                 : baseTitle;
@@ -695,10 +716,22 @@ public partial class IslandWindow : Window
         CompactNoteIcon.Fill = _state.IsPlaying ? BrushCoastal : BrushMuted;
     }
 
+    private bool _hadArtwork;
+
     public void UpdateState(DesktopState next)
     {
         _hasReceivedState = true;
+        bool changedSource = _state.External != next.External;
         _state = next;
+        if (next.External && next.Artwork != null) BetiArtworkImg.Source = next.Artwork;
+        else if (changedSource || _hadArtwork) LoadArtwork();
+        _hadArtwork = next.Artwork != null;
+        if (next.External && _lyricsMode)
+        {
+            _lyricsMode = false;
+            ApplyLayout(_mode);
+        }
+        PageSound.IsEnabled = PageQueue.IsEnabled = !next.External;
         RenderState();
     }
 
@@ -711,29 +744,29 @@ public partial class IslandWindow : Window
 
         CompactPlayIcon.Visibility = _state.IsPlaying ? Visibility.Collapsed : Visibility.Visible;
         CompactPauseIcon.Visibility = _state.IsPlaying ? Visibility.Visible : Visibility.Collapsed;
-        CompactPrevBtn.IsEnabled = hasTrack;
-        CompactPlayBtn.IsEnabled = hasTrack;
-        CompactNextBtn.IsEnabled = hasTrack;
+        CompactPrevBtn.IsEnabled = hasTrack && _state.CanPrev;
+        CompactPlayBtn.IsEnabled = hasTrack && _state.CanToggle;
+        CompactNextBtn.IsEnabled = hasTrack && _state.CanNext;
 
         ExpTitleText.Text = isLocked
             ? "BetiMusic Locked"
             : hasTrack
             ? track!.Title
-            : "No track selected";
+            : _state.External ? "Waiting for media" : "No track selected";
         ExpArtistText.Text = isLocked
             ? "Click icon to enter PIN"
             : hasTrack
             ? (_state.IsBuffering ? "Loading audio..." : track!.Artist)
-            : "Open BetiMusic to choose a track";
+            : _state.External ? "Play music in Spotify or your browser" : "Open BetiMusic to choose a track";
 
         WaveformBars.Visibility = _state.IsPlaying ? Visibility.Visible : Visibility.Collapsed;
         UpdatePlayingAnimations(_state.IsPlaying);
 
         ExpPlayIcon.Visibility = _state.IsPlaying ? Visibility.Collapsed : Visibility.Visible;
         ExpPauseIcon.Visibility = _state.IsPlaying ? Visibility.Visible : Visibility.Collapsed;
-        ExpPrevBtn.IsEnabled = hasTrack;
-        ExpPlayBtn.IsEnabled = hasTrack;
-        ExpNextBtn.IsEnabled = hasTrack;
+        ExpPrevBtn.IsEnabled = hasTrack && _state.CanPrev;
+        ExpPlayBtn.IsEnabled = hasTrack && _state.CanToggle;
+        ExpNextBtn.IsEnabled = hasTrack && _state.CanNext;
 
         TimeCurText.Text = FormatClockMinSec(_state.CurrentTime);
         double remaining = _state.Duration > 0 ? Math.Max(0, _state.Duration - _state.CurrentTime) : 0;
@@ -745,24 +778,24 @@ public partial class IslandWindow : Window
             double maxDur = _state.Duration > 0 ? Math.Floor(_state.Duration) : 100;
             SeekSlider.Maximum = Math.Max(1, maxDur);
             SeekSlider.Value = _state.Duration > 0 ? Math.Clamp(_state.CurrentTime, 0, maxDur) : 0;
-            SeekSlider.IsEnabled = hasTrack && _state.Duration > 0;
+            SeekSlider.IsEnabled = _state.CanSeek && hasTrack && _state.Duration > 0;
             _suppressSliderEvents = false;
         }
 
         // Lyrics Quote icon styling (filled bright white when ON, outline muted when OFF - exact Image 1 & 2!)
-        LyricsToggleBtn.IsEnabled = hasTrack;
+        LyricsToggleBtn.IsEnabled = !_state.External && hasTrack;
         LyricsQuoteOutline.Fill = _lyricsMode ? BrushWhite : System.Windows.Media.Brushes.Transparent;
         LyricsQuoteOutline.Stroke = _lyricsMode ? BrushWhite : BrushMuted;
         LyricsQuoteMarks.Foreground = _lyricsMode ? BrushSandInk : BrushMuted;
 
-        FavBtn.IsEnabled = hasTrack;
+        FavBtn.IsEnabled = !_state.External && hasTrack;
         FavHeartPath.Stroke = _state.IsFavorite ? BrushCoastal : BrushMuted;
         FavHeartPath.Fill = _state.IsFavorite ? BrushCoastal : System.Windows.Media.Brushes.Transparent;
 
         StylePill(ShuffleBtn, _state.IsShuffle);
         StylePill(RepeatBtn, _state.IsRepeat);
 
-        SaveOfflineBtn.IsEnabled = hasTrack && !_state.IsSavingOffline;
+        SaveOfflineBtn.IsEnabled = !_state.External && hasTrack && !_state.IsSavingOffline;
         SaveOfflineBtn.Content = _state.IsSavingOffline ? "..." : _state.IsTrackOffline ? "Saved" : "Save";
         StylePill(SaveOfflineBtn, _state.IsTrackOffline);
 
@@ -1094,6 +1127,7 @@ public partial class IslandWindow : Window
 
     private async Task EnsureLyricsLoadedAsync(string? forceManualQuery = null)
     {
+        if (_state.External) return;
         var track = _state.CurrentTrack;
         if (track == null)
         {

@@ -282,7 +282,7 @@
                     <MenuItem x:Name="CtxMinimalNotch" Header="Minimal notch" IsCheckable="True" Click="OnCtxMinimalNotchClick"/>
                     <MenuItem x:Name="CtxStickNotch" Header="Stick Notch (Top)" IsCheckable="True" Click="OnCtxStickNotchClick"/>
                     <Separator/>
-                    <MenuItem Header="Open BetiMusic" Click="OnOpenMainClick"/>
+                    <MenuItem x:Name="OpenOnlineMenu" Header="Open BetiMusic" Click="OnOpenMainClick"/>
                     <MenuItem Header="Quit BetiMusic" Click="OnCtxQuitClick"/>
                 </ContextMenu>
             </Border.ContextMenu>
@@ -395,7 +395,7 @@
                                 <!-- Beti Rounded Square Artwork (Click to open main app) -->
                                 <Border Grid.Column="0" Width="52" Height="52" CornerRadius="12" ClipToBounds="True"
                                         Background="#1A2C44" Margin="0,0,12,0" Cursor="Hand" Tag="no-drag"
-                                        ToolTip="Click to open BetiMusic window"
+                                        x:Name="ArtworkFrame" ToolTip="Click to open BetiMusic window"
                                         MouseLeftButtonUp="OnArtworkClick">
                                     <Image x:Name="BetiArtworkImg" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 </Border>
@@ -676,7 +676,7 @@
                             </Grid>
 
                             <UniformGrid Grid.Row="3" Columns="2">
-                                <Button Style="{StaticResource PillBtn}" Height="26" Margin="0,0,4,0" Content="Open BetiMusic" Click="OnOpenMainClick"/>
+                                <Button x:Name="OpenOnlineButton" Style="{StaticResource PillBtn}" Height="26" Margin="0,0,4,0" Content="Open BetiMusic" Click="OnOpenMainClick"/>
                                 <Button Style="{StaticResource PillBtn}" Height="26" Margin="4,0,0,0" Content="Collapse Pill" Click="OnCollapseClick"/>
                             </UniformGrid>
                         </Grid>

@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "EXE=%~dp0desktop\bin\Release\net8.0-windows\BetiMusic.exe"
+set "EXE=%~dp0desktop\bin\Release\net8.0-windows10.0.19041.0\BetiMusic.exe"
 
 if not exist "%EXE%" (
   echo BetiMusic.exe belum di-build. Menjalankan build sekarang...

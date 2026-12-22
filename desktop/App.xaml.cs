@@ -23,6 +23,42 @@ public partial class App : System.Windows.Application
     private HotkeyService? _hotkeyService;
     private PowerLifecycleService? _powerService;
     private bool _isQuitting;
+    private bool _standalone;
+    private EventWaitHandle? _standaloneEvent;
+    private SystemMediaService? _media;
+    private DesktopState? _webState;
+    private DesktopState? _external;
+    private bool _usingExternal;
+
+    private void RenderSource()
+    {
+        if (_isQuitting || _islandWindow == null) return;
+        bool external = _standalone || (_external != null && _webState?.IsPlaying != true &&
+            (_external.IsPlaying || _webState?.CurrentTrack == null || _usingExternal));
+        _usingExternal = external;
+        var state = external ? _external ?? new DesktopState { External = true, Unlocked = true } : _webState;
+        if (state != null) _islandWindow.UpdateState(state);
+        if (_standalone) _islandWindow.SetMediaIdle(_external == null);
+    }
+
+    private void DispatchPlayer(string action, object? payload)
+    {
+        if (_standalone || _usingExternal) _media?.Command(action, payload);
+        else _mainWindow?.DispatchCommand(action, payload);
+    }
+
+    private void SwitchMode(bool standalone)
+    {
+        if (_isQuitting) return;
+        if (standalone == _standalone)
+        {
+            if (standalone) _islandWindow?.SetUserHidden(false);
+            else ShowMainWindow();
+            return;
+        }
+        QuitApp();
+        System.Diagnostics.Process.Start(Environment.ProcessPath!, standalone ? "--standalone" : "");
+    }
 
     private static readonly string LogPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -53,13 +89,14 @@ public partial class App : System.Windows.Application
         try { File.WriteAllText(LogPath, ""); } catch { }
         WriteLog($"OnStartup args=[{string.Join(" ", e.Args)}]");
 
+        _standalone = e.Args.Contains("--standalone");
         _singleInstanceMutex = new Mutex(true, "BetiMusicDesktop_SingleInstance_v1", out bool createdNew);
         if (!createdNew)
         {
             WriteLog("Secondary instance -> signaling wake event");
             try
             {
-                using var existing = EventWaitHandle.OpenExisting("BetiMusicDesktop_Wake_v1");
+                using var existing = EventWaitHandle.OpenExisting(_standalone ? "BetiMusicDesktop_Standalone_v1" : "BetiMusicDesktop_Wake_v1");
                 existing.Set();
             }
             catch { }
@@ -70,12 +107,11 @@ public partial class App : System.Windows.Application
         _wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "BetiMusicDesktop_Wake_v1");
         ThreadPool.RegisterWaitForSingleObject(_wakeEvent, (_, _) =>
         {
-            Dispatcher.BeginInvoke(() =>
-            {
-                ShowMainWindow();
-                if (_islandWindow != null && !_islandWindow.IsVisible) _islandWindow.Show();
-            });
+            Dispatcher.BeginInvoke(() => SwitchMode(false));
         }, null, -1, false);
+        _standaloneEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "BetiMusicDesktop_Standalone_v1");
+        ThreadPool.RegisterWaitForSingleObject(_standaloneEvent, (_, _) =>
+            Dispatcher.BeginInvoke(() => SwitchMode(true)), null, -1, false);
 
         bool useLocal = e.Args.Any(a => string.Equals(a, "--local", StringComparison.OrdinalIgnoreCase));
         bool startMinimized = e.Args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
@@ -83,7 +119,7 @@ public partial class App : System.Windows.Application
             ? "http://localhost:3000"
             : Environment.GetEnvironmentVariable("BETIMUSIC_URL") ?? "https://beti-music.vercel.app";
 
-        _mainWindow = new MainWindow(targetUrl, () => _isQuitting);
+        if (!_standalone) _mainWindow = new MainWindow(targetUrl, () => _isQuitting);
         _islandWindow = new IslandWindow(
             sendCommand: (type, payload) =>
             {
@@ -102,40 +138,43 @@ public partial class App : System.Windows.Application
                     SyncTrayCheckmarks();
                     return;
                 }
-                _mainWindow?.DispatchCommand(type, payload);
+                DispatchPlayer(type, payload);
             },
-            fetchLyricsAsync: query => _mainWindow != null
+            fetchLyricsAsync: query => !_usingExternal && _mainWindow != null
                 ? _mainWindow.FetchLyricsAsync(query)
                 : System.Threading.Tasks.Task.FromResult(new LyricsResponse { Found = false, Error = "Main window closed." })
         );
 
-        _mainWindow.StateUpdated += state =>
+        if (_mainWindow != null)
         {
-            Dispatcher.BeginInvoke(() => _islandWindow?.UpdateState(state));
-        };
-
-        _mainWindow.DesktopConfigRequested += () =>
-        {
-            Dispatcher.BeginInvoke(PushDesktopConfigToWeb);
-        };
-
-        _mainWindow.DesktopConfigUpdated += patch =>
-        {
-            Dispatcher.BeginInvoke(() =>
+            _mainWindow.StateUpdated += state =>
             {
-                if (patch.StartWithWindows.HasValue)
+                Dispatcher.BeginInvoke(() => { _webState = state; RenderSource(); });
+            };
+
+            _mainWindow.DesktopConfigRequested += () =>
+            {
+                Dispatcher.BeginInvoke(PushDesktopConfigToWeb);
+            };
+
+            _mainWindow.DesktopConfigUpdated += patch =>
+            {
+                Dispatcher.BeginInvoke(() =>
                 {
-                    WindowsStartupHelper.SetEnabled(patch.StartWithWindows.Value);
-                }
-                _islandWindow?.ApplyDesktopConfigPatch(patch);
-                if (patch.HotkeysEnabled.HasValue)
-                {
-                    _hotkeyService?.ApplyEnabled(patch.HotkeysEnabled.Value);
-                }
-                SyncTrayCheckmarks();
-                PushDesktopConfigToWeb();
-            });
-        };
+                    if (patch.StartWithWindows.HasValue)
+                    {
+                        WindowsStartupHelper.SetEnabled(patch.StartWithWindows.Value);
+                    }
+                    _islandWindow?.ApplyDesktopConfigPatch(patch);
+                    if (patch.HotkeysEnabled.HasValue)
+                    {
+                        _hotkeyService?.ApplyEnabled(patch.HotkeysEnabled.Value);
+                    }
+                    SyncTrayCheckmarks();
+                    PushDesktopConfigToWeb();
+                });
+            };
+        }
 
         _hotkeyService = new HotkeyService(action =>
         {
@@ -154,7 +193,7 @@ public partial class App : System.Windows.Application
 
         SetupTray();
 
-        if (startMinimized)
+        if (_mainWindow != null && startMinimized)
         {
             // Boot silently in background with only the Floating Dynamic Island visible
             _mainWindow.ShowInTaskbar = false;
@@ -168,9 +207,18 @@ public partial class App : System.Windows.Application
         {
             ShowMainWindow();
         }
+        _islandWindow.SetStandalone(_standalone);
         _islandWindow.Show();
         _hotkeyService.Attach(_islandWindow, _islandWindow.CurrentSettings.HotkeysEnabled);
-        WriteLog($"Shown main={_mainWindow.IsVisible} island={_islandWindow.IsVisible}");
+        _media = new SystemMediaService(state =>
+        {
+            if (_external == null && state == null) return;
+            _external = state;
+            RenderSource();
+        });
+        if (_standalone) RenderSource();
+        _media.Start();
+        WriteLog($"Shown main={_mainWindow?.IsVisible} island={_islandWindow.IsVisible}");
     }
 
     private void SetupTray()
@@ -209,7 +257,9 @@ public partial class App : System.Windows.Application
             return item;
         }
 
-        menu.Items.Add(MakeItem("Open BetiMusic", (_, _) => Dispatcher.Invoke(ShowMainWindow)));
+        menu.Items.Add(MakeItem(_standalone ? "Open BetiMusic (online)" : "Switch to standalone",
+            (_, _) => Dispatcher.Invoke(() => SwitchMode(!_standalone))));
+        if (!_standalone) menu.Items.Add(MakeItem("Open BetiMusic", (_, _) => Dispatcher.Invoke(ShowMainWindow)));
         menu.Items.Add(MakeItem("Show / Hide Island", (_, _) => Dispatcher.Invoke(ToggleIsland)));
         menu.Items.Add(new Forms.ToolStripSeparator());
 
@@ -259,11 +309,11 @@ public partial class App : System.Windows.Application
         _trayIcon = new Forms.NotifyIcon
         {
             Icon = trayImg,
-            Text = "BetiMusic",
+            Text = _standalone ? "BetiMusic - Standalone" : "BetiMusic",
             Visible = true,
             ContextMenuStrip = menu
         };
-        _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(ShowMainWindow);
+        _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(() => SwitchMode(_standalone));
     }
 
     private void SyncTrayCheckmarks()
@@ -302,7 +352,7 @@ public partial class App : System.Windows.Application
             case "prev":
             case "volumeUp":
             case "volumeDown":
-                _mainWindow?.DispatchCommand(action, null);
+                DispatchPlayer(action, null);
                 break;
             case "toggleIsland":
                 ToggleIsland();
@@ -368,6 +418,8 @@ public partial class App : System.Windows.Application
     private void QuitApp()
     {
         _isQuitting = true;
+        _media?.Dispose();
+        _standaloneEvent?.Dispose();
         _hotkeyService?.Dispose();
         _hotkeyService = null;
         _powerService?.Dispose();

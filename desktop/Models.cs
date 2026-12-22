@@ -23,6 +23,13 @@ public sealed class TrackInfo
 
 public sealed class DesktopState
 {
+    [JsonIgnore] public bool External { get; init; }
+    [JsonIgnore] public System.Windows.Media.Imaging.BitmapSource? Artwork { get; init; }
+    [JsonIgnore] public bool CanSeek { get; init; } = true;
+    [JsonIgnore] public bool CanNext { get; init; } = true;
+    [JsonIgnore] public bool CanPrev { get; init; } = true;
+    [JsonIgnore] public bool CanToggle { get; init; } = true;
+
     [JsonPropertyName("unlocked")]
     public bool Unlocked { get; set; }
 
@@ -265,7 +272,8 @@ public static class WindowsStartupHelper
             {
                 string? exePath = Environment.ProcessPath;
                 if (string.IsNullOrWhiteSpace(exePath)) return false;
-                key.SetValue(AppValueName, $"\"{exePath}\" --minimized");
+                string mode = Environment.GetCommandLineArgs().Contains("--standalone") ? "--standalone" : "--minimized";
+                key.SetValue(AppValueName, $"\"{exePath}\" {mode}");
             }
             else
             {
