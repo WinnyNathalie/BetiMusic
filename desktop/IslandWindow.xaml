@@ -313,6 +313,9 @@
 
                     <!-- Center Click/Drag Area (Shows LIVE SYNCED LYRIC when Lyrics ON, else Track Title) -->
                     <Border Grid.Column="1" Background="Transparent" Cursor="Hand" VerticalAlignment="Center">
+                        <DockPanel>
+                        <TextBlock x:Name="CompactSource" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                   FontSize="10" FontWeight="SemiBold" Margin="5,0,0,0" Visibility="Collapsed"/>
                         <TextBlock x:Name="CompactCenterText"
                                    Text="No track selected"
                                    Foreground="{StaticResource TextWhite}"
@@ -326,6 +329,7 @@
                                 <TranslateTransform x:Name="CompactTextSlide" Y="0"/>
                             </TextBlock.RenderTransform>
                         </TextBlock>
+                        </DockPanel>
                     </Border>
 
                     <!-- Right Compact Transport (Prev / Play-Pause / Next) -->
@@ -401,7 +405,11 @@
                                     <StackPanel VerticalAlignment="Center">
                                         <TextBlock x:Name="ClockText" Text="" Foreground="#B8C4D4" FontSize="10.5" FontWeight="SemiBold" Margin="0,0,0,2"/>
                                         <TextBlock x:Name="ExpTitleText" Text="No track selected" Foreground="{StaticResource TextWhite}" FontSize="14.5" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
+                                        <DockPanel>
+                                            <TextBlock x:Name="ExpandedSource" DockPanel.Dock="Left" VerticalAlignment="Center"
+                                                       FontSize="10.5" FontWeight="SemiBold" Margin="0,1,6,0" Visibility="Collapsed"/>
                                         <TextBlock x:Name="ExpArtistText" Text="Open BetiMusic to choose a track" Foreground="{StaticResource TextMuted}" FontSize="11.5" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                                        </DockPanel>
                                     </StackPanel>
                                 </Border>
 

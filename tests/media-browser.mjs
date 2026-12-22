@@ -61,7 +61,7 @@ const server = createServer((req,res) => {
       "Accept-Ranges":"bytes","Cache-Control":"no-store",
       ...(range ? {"Content-Range":"bytes "+start+"-"+(audio.length-1)+"/"+audio.length} : {})});
     res.write(body.subarray(0,65536));
-    setTimeout(() => res.end(body.subarray(65536)),400);
+    setTimeout(() => res.end(body.subarray(65536)),path.endsWith("/slow12345678") ? 65000 : 400);
   } else { res.writeHead(404); res.end(); }
 });
 server.listen(0,"127.0.0.1");
@@ -223,6 +223,24 @@ try {
   `),[false,true,false]);
   assert.equal(requests.length,beforePressure+1);
   console.log("oversize capture skipped and simulated low quota allowed playback",requests.splice(beforePressure));
+  if (process.env.BETI_SLOW_TEST === "1") {
+    const before = requests.length;
+    await evaluate(`
+      window.slow={...t,id:"slow12345678"};
+      window.late=fetch(await a.sourceFor(slow)).then(r=>r.blob());
+    `);
+    await wait(66500);
+    assert.equal(await evaluate(`
+      await late;
+      const hit=await m.local(slow);
+      if (!hit || hit.blob.size!==slow.size) return false;
+      el.src=await a.sourceFor(slow);
+      await el.play();el.pause();
+      return a.playbackSource(el.src)==="Cached";
+    `),true);
+    assert.equal(requests.length,before+1);
+    console.log("65-second response cached, replay from Blob",requests.splice(before));
+  }
   const navigate = async () => {
     await send("Page.navigate",{url:origin+"/app"});
     await wait(2300);
@@ -237,6 +255,11 @@ try {
   await evaluate('document.querySelector(".track-row button").click()');
   await wait(700);
   assert.equal(await evaluate('return [...document.querySelectorAll("audio")].some(e=>!e.paused && e.src.startsWith("blob:"))'),true);
+  const badges = async () => evaluate(`return [
+    document.querySelector(".track-row [data-playback-source]")?.textContent.trim(),
+    document.querySelector('[aria-label="Expand Dynamic Island"] [data-playback-source]')?.textContent.trim()
+  ]`);
+  assert.deepEqual(await badges(),["Offline","Offline"]);
   await evaluate(`document.querySelector('[aria-label="Open settings"]').click()`);
   await wait(300);
   await evaluate('document.getElementById("settings-tab-storage").click()');
@@ -262,6 +285,23 @@ try {
   console.log("offline shell fails closed at PIN");
   await send("Network.emulateNetworkConditions",{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
   console.log("production UI playback, storage panel and locked session OK");
+  unlocked=true;
+  await send("Page.navigate",{url:origin+"/"});
+  await wait(1800);
+  await evaluate("await a.removeTrackOffline(t.id)");
+  await navigate();
+  const baseline=requests.length;
+  await evaluate('document.querySelector(".track-row button").click()');
+  await wait(1400);
+  assert.deepEqual(await badges(),["Streaming","Streaming"]);
+  await evaluate('document.querySelector(".track-row button").click()');
+  await wait(800);
+  assert.deepEqual(await badges(),["Cached","Cached"]);
+  assert.equal(requests.length,baseline+1);
+  await evaluate(`document.querySelector('[aria-label="Expand Dynamic Island"]').click()`);
+  await wait(600);
+  assert.equal(await evaluate('return [...document.querySelectorAll("[data-playback-source]")].filter(el=>el.offsetWidth && el.textContent.trim()==="Cached").length>=2'),true);
+  console.log("Offline, Streaming and Cached on the playing row and Island, expanded cache badge OK");
 } finally {
   await close();
   server.close();

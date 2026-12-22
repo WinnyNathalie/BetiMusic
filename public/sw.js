@@ -25,6 +25,14 @@ async function observe(request, url, clientId) {
     response.status === 206 && range === "bytes 0-" + (length - 1) + "/" + length;
   const capture = full && Number.isSafeInteger(length) && length > 0 && length <= 50 * 1024 ** 2 &&
     url.searchParams.has("capture") && !headers.has("content-encoding");
+  let lastProgress = -Infinity;
+  function notifyProgress() {
+    const now = performance.now();
+    if (!capture || now - lastProgress < 15000) return;
+    lastProgress = now;
+    try { client.postMessage({type: "beti-media-progress", token}); } catch {}
+  }
+  notifyProgress();
   const reader = response.body.getReader();
   let bytes = 0;
   // Bound chunk bookkeeping as well as payload, even on very slow streams.
@@ -52,6 +60,7 @@ async function observe(request, url, clientId) {
         const {done, value} = await reader.read();
         if (done) { controller.close(); finish(true); return; }
         bytes += value.byteLength;
+        notifyProgress();
         if (buffer && bytes <= length) buffer.set(value, bytes - value.byteLength);
         controller.enqueue(value);
       } catch (err) { finish(false); controller.error(err); }

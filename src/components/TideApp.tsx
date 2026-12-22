@@ -148,6 +148,8 @@ import { formatTrackTitle } from "@/lib/trackDisplay";
 import { ambientEngine } from "@/lib/ambientAudio";
 import {
   sourceFor,
+  playbackSource,
+  type PlaybackSource,
   discardSource,
   coverFor,
   isOfflineCacheSupported,
@@ -155,6 +157,7 @@ import {
 } from "@/lib/offlineCache";
 import { cleanup, protectPlayback, protectedIds, reconcile } from "@/lib/mediaStore";
 import { preferences } from "@/lib/mediaPolicy";
+import { PlaybackBadge } from "./PlaybackBadge";
 import { BackdropTexture } from "./BackdropTexture";
 import { BetiMascot } from "./BetiMascot";
 import { DynamicIsland } from "./DynamicIsland";
@@ -390,6 +393,7 @@ export function TideApp() {
   const [offlineIds, setOfflineIds] = useState<string[]>([]);
   const [savingOfflineId, setSavingOfflineId] = useState<string | null>(null);
   const [savingOfflineBatch, setSavingOfflineBatch] = useState(false);
+  const [audioSource, setAudioSource] = useState<PlaybackSource | null>(null);
   const activeBlobUrlRef = useRef<string | null>(null);
 
   // Desktop Document Picture-in-Picture & Native Desktop Shell
@@ -1373,6 +1377,7 @@ export function TideApp() {
       discardSource(src);
       return "";
     }
+    setAudioSource(playbackSource(src));
     const old = activeBlobUrlRef.current;
     if (old && old !== src) URL.revokeObjectURL(old);
     activeBlobUrlRef.current = src.startsWith("blob:") ? src : null;
@@ -1561,6 +1566,7 @@ export function TideApp() {
         return next;
       });
 
+      setAudioSource(null);
       setCurrentTrack(track);
       isPlayingRef.current = true;
       setIsPlaying(true);
@@ -2106,6 +2112,7 @@ export function TideApp() {
     const isSavingOff = Boolean(currentTrack && savingOfflineId === currentTrack.id);
     const structSig = [
       unlocked ? 1 : 0,
+      audioSource,
       currentTrack?.id ?? "",
       cleanTitles ? 1 : 0,
       activeQueue.length,
@@ -2136,6 +2143,7 @@ export function TideApp() {
     bridge.sendState({
       unlocked,
       currentTrack: bridgeCurrentTrack,
+      playbackSource: unlocked ? audioSource : null,
       queue: bridgeQueue,
       isPlaying,
       isBuffering,
@@ -2159,6 +2167,7 @@ export function TideApp() {
     cleanTitles,
     activeQueue,
     bridgeCurrentTrack,
+    audioSource,
     bridgeQueue,
     isPlaying,
     isBuffering,
@@ -2931,6 +2940,7 @@ export function TideApp() {
     setAmbientMode("off");
     ambientEngine.setMode("off");
     ++playReqSeqRef.current;
+    setAudioSource(null);
     protectPlayback();
     gaplessPreloaderRef.current?.clear();
     crossfaderRef.current?.cancel(audioRef.current, volume);
@@ -3086,6 +3096,7 @@ export function TideApp() {
               if (seq !== playReqSeqRef.current || !src) { discardSource(src); return; }
               if (activeBlobUrlRef.current) URL.revokeObjectURL(activeBlobUrlRef.current);
               activeBlobUrlRef.current = null;
+              setAudioSource(playbackSource(src));
               el.src = src;
               if (isPlayingRef.current) void el.play().catch(() => setIsPlaying(false));
             });
@@ -3094,6 +3105,7 @@ export function TideApp() {
           setIsBuffering(false);
           setIsPlaying(false);
           isPlayingRef.current = false;
+          setAudioSource(null);
           setStatusMsg("Audio unavailable. Check your connection or refresh the saved track.");
         }}
         onTimeUpdate={(e) => {
@@ -4402,7 +4414,8 @@ export function TideApp() {
                           >
                             {track.artist}
                           </button>
-                          {offlineIds.includes(track.id) && (
+                          {active && <PlaybackBadge source={audioSource} />}
+                          {!active && offlineIds.includes(track.id) && (
                             <span className="text-[#6F9FC8] font-semibold shrink-0">
                               &bull; Offline
                             </span>
@@ -4637,6 +4650,7 @@ export function TideApp() {
       {/* ==================== DRAGGABLE DYNAMIC ISLAND (HIDDEN INSIDE DESKTOP SHELL) ==================== */}
       {!isDesktopShell && (
       <DynamicIsland
+        audioSource={audioSource}
         currentTrack={currentTrack}
         queue={activeQueue}
         isPlaying={isPlaying}
@@ -4685,6 +4699,7 @@ export function TideApp() {
 
       {/* ==================== DESKTOP ALWAYS-ON-TOP MINI WINDOW (DOCUMENT PiP) ==================== */}
       <MiniPipPlayer
+        audioSource={audioSource}
         pipWindow={pipWindow}
         theme={theme}
         currentTrack={currentTrack}
@@ -4736,6 +4751,7 @@ export function TideApp() {
       />
 
       <QueueModal
+        audioSource={audioSource}
         open={queueOpen}
         queue={activeQueue}
         currentTrackId={currentTrack?.id || null}

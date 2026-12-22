@@ -17,8 +17,28 @@ const identity = (t: DriveTrack) => t.id + ":" + revision(t);
 const stream = (t: DriveTrack) => "/api/stream/" + encodeURIComponent(t.id);
 const jobs = new Map<string, Promise<Blob>>();
 type Flight = { track: DriveTrack; token: string; result: Promise<Blob | null>;
-  finish: (b: Blob | null) => void; timer: number };
+  finish: (b: Blob | null) => void; timer: number; receivingFull?: boolean };
 const flights = new Map<string, Flight>();
+// Keep only metadata for late worker replies. A timed-out waiter must never
+// discard a complete response that is still moving through the media element.
+const captures = new Map<string, DriveTrack>();
+const sourceKinds = new Map<string, "Offline" | "Cached">();
+export type PlaybackSource = "Offline" | "Cached" | "Streaming";
+
+function blobSource(blob: Blob, kind: "Offline" | "Cached") {
+  const url = URL.createObjectURL(blob);
+  // Preload and crossfade pass the URL between elements. Never retain the Blob.
+  if (sourceKinds.size >= 64) sourceKinds.delete(sourceKinds.keys().next().value!);
+  sourceKinds.set(url, kind);
+  return url;
+}
+
+export function playbackSource(url: string): PlaybackSource | null {
+  if (!url) return null;
+  if (!url.startsWith("blob:")) return "Streaming";
+  return sourceKinds.get(url) ?? null;
+}
+
 const artwork = new Map<string, Promise<Blob | null>>();
 const missing = new Map<string, number>();
 
@@ -60,8 +80,9 @@ export function coverFor(id: string, network = true) {
 
 export function discardSource(src: string) {
   if (!src) return;
-  if (src.startsWith("blob:")) { URL.revokeObjectURL(src); return; }
+  if (src.startsWith("blob:")) { sourceKinds.delete(src); URL.revokeObjectURL(src); return; }
   const token = new URL(src, location.origin).searchParams.get("beti");
+  if (token) captures.delete(token);
   for (const [key, flight] of flights) {
     if (flight.token !== token) continue;
     clearTimeout(flight.timer);
@@ -75,34 +96,57 @@ function observe(t: DriveTrack) {
   const token = crypto.randomUUID();
   let finish!: Flight["finish"];
   const result = new Promise<Blob | null>(resolve => { finish = resolve; });
-  const timer = window.setTimeout(() => {
-    if (flights.get(key)?.token === token) flights.delete(key);
-    finish(null);
-  }, 60000);
-  flights.set(key, { track: t, result, finish, token, timer });
+  const flight = { track: t, result, finish, token, timer: 0 };
+  flights.set(key, flight);
+  renewWait(flight);
+  if (captures.size >= 128) captures.delete(captures.keys().next().value!);
+  captures.set(token, t);
   const capture = preferences().automatic && (!t.size || t.size <= 50 * MiB);
   return stream(t) + "?beti=" + token + "&size=" + (t.size || 0) + (capture ? "&capture=1" : "");
+}
+
+// 60 seconds of inactivity only releases callers waiting to reuse the bytes.
+function renewWait(flight: Flight) {
+  clearTimeout(flight.timer);
+  flight.timer = window.setTimeout(() => {
+    const key = identity(flight.track);
+    if (flights.get(key) === flight) flights.delete(key);
+    flight.finish(null);
+  }, 60_000);
 }
 
 if (typeof window !== "undefined" && navigator.serviceWorker) {
   navigator.serviceWorker.addEventListener("message", async event => {
     const msg = event.data;
-    if (msg?.type !== "beti-media") return;
+    if (msg?.type !== "beti-media" && msg?.type !== "beti-media-progress") return;
+    const track = captures.get(msg.token);
+    const key = track && identity(track);
+    const pending = key ? flights.get(key) : undefined;
+    const flight = pending?.token === msg.token ? pending : undefined;
+    if (msg.type === "beti-media-progress") {
+      if (flight) { flight.receivingFull = true; renewWait(flight); }
+      return;
+    }
     count({ audio: msg.bytes });
-    const flight = [...flights.values()].find(f => f.token === msg.token);
-    if (!flight) return;
-    const { track, timer, finish } = flight;
-    const blob = msg.blob as Blob | null;
-    clearTimeout(timer);
-    const valid = msg.full && blob && audioType.test(blob.type) && (!track.size || track.size === blob.size);
-    if (valid && preferences().automatic) {
-      try {
+    if (!track || !key) return;
+    // A seek can finish a partial request for the same URL before the full one.
+    const blob = msg.blob;
+    const valid = msg.full && blob instanceof Blob && blob.size > 0 &&
+      blob.size === msg.bytes && blob.size <= 50 * MiB && audioType.test(blob.type) &&
+      (!track.size || track.size === blob.size);
+    if (valid) captures.delete(msg.token);
+    if (!valid && !msg.full && flight?.receivingFull) return;
+    if (flight) clearTimeout(flight.timer);
+    try {
+      if (valid && preferences().automatic) {
         if (!await storeMedia(track, blob, "temporary")) count({ failures: 1 });
         void embedded(track, blob).catch(() => {});
-      } catch { count({ failures: 1 }); }
+      }
+    } catch { count({ failures: 1 }); }
+    finally {
+      if (flight && flights.get(key) === flight) flights.delete(key);
+      flight?.finish(valid ? blob : null);
     }
-    if (flights.get(identity(track)) === flight) flights.delete(identity(track));
-    finish(valid ? blob : null);
   });
 }
 
@@ -162,16 +206,17 @@ export async function sourceFor(input: DriveTrack, purpose: "play" | "preload" |
       void embedded(t, hit.blob).catch(() => {});
     }
     if (purpose === "play") count({ [hit.entry.kind]: 1, avoided: hit.blob.size });
-    return URL.createObjectURL(hit.blob);
+    return blobSource(hit.blob, hit.entry.kind === "permanent" ? "Offline" : "Cached");
   }
   if (offline || preferences().mode === "Offline Only") return "";
   if (purpose === "preload" && (mode !== "Normal" || !preferences().automatic || !t.size || t.size > 50 * MiB)) return "";
   if (purpose === "resume") return "";
   if (purpose === "play") count({ misses: 1 });
-  const pending = jobs.get(key) || flights.get(key)?.result;
+  const saving = jobs.get(key);
+  const pending = saving || flights.get(key)?.result;
   if (pending) {
     const blob = await pending.catch(() => null);
-    if (blob) return URL.createObjectURL(blob);
+    if (blob) return blobSource(blob, saving ? "Offline" : "Cached");
   }
   if (preferences().mode === "Offline Only") return "";
   if (purpose === "analysis") return stream(t);

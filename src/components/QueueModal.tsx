@@ -1,5 +1,8 @@
 "use client";
 
+import { PlaybackBadge } from "./PlaybackBadge";
+import type { PlaybackSource } from "@/lib/offlineCache";
+
 import React, { useEffect, useState } from "react";
 import type { DriveTrack } from "@/types/music";
 import { formatTrackTitle } from "@/lib/trackDisplay";
@@ -7,6 +10,7 @@ import { formatTrackTitle } from "@/lib/trackDisplay";
 interface QueueModalProps {
   open: boolean;
   queue: DriveTrack[];
+  audioSource: PlaybackSource | null;
   currentTrackId: string | null;
   isPlaying: boolean;
   cleanTitles: boolean;
@@ -20,6 +24,7 @@ interface QueueModalProps {
 export function QueueModal({
   open,
   queue,
+  audioSource,
   currentTrackId,
   isPlaying,
   cleanTitles,
@@ -177,7 +182,7 @@ export function QueueModal({
                       {shownTitle}
                     </span>
                     <span className="block text-[11px] text-[var(--text-secondary)] truncate">
-                      {item.artist}
+                      {active && <PlaybackBadge source={audioSource} />} {item.artist}
                     </span>
                   </button>
 

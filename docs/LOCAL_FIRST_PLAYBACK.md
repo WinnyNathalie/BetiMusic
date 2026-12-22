@@ -55,6 +55,23 @@ receive 416. Upstream unsatisfiable responses preserve Content-Range where
 provided. Normal cloud seeking remains native. The stream response uses
 private, no-store to prevent stale HTTP reuse outside the versioned media path.
 
+## Playback source indicators
+
+The active row, queue, mini player and compact/expanded Island display the
+source assigned to the current audio element. The WPF bridge uses the
+optional playbackSource field independently of isTrackOffline (save status).
+
+- Offline (green) means playback from a permanently saved copy.
+- Cached (blue) means a local temporary Blob, including reused captured bytes.
+- Streaming (orange) means the current source is the cloud URL. The label
+  remains until a source switch even after background capture succeeds.
+
+The badge disappears without a resolved source and while locked. A seek or
+pause alone does not change the source. Run the slow-response regression
+with `$env:BETI_SLOW_TEST='1'` before `node tests/media-browser.mjs` in
+PowerShell. The loopback endpoint waits 65 seconds before sending the tail.
+The test checks the complete entry and a Blob replay with one request total.
+
 ## Storage, migration and recovery
 
 | Location | Purpose |
@@ -159,7 +176,7 @@ node tests/media-browser.mjs
 ```
 
 Type checking and Next.js production build passed. ESLint reported 0 errors
-and 17 warnings. Vitest passed 52 tests in 13 files. WPF Release passed with
+and 17 warnings. Vitest passed 63 tests in 14 files. WPF Release passed with
 0 warnings and 0 errors. Chrome fixture results follow.
 
 | Scenario | Observation |
@@ -207,7 +224,10 @@ and 17 warnings. Vitest passed 52 tests in 13 files. WPF Release passed with
 - First visits before worker control, disabled workers, oversized files and
   fragmented media may stream without caching. Revisit after worker activation
   or explicitly save the track. Transfers are shared within a page and the
-  capture wait expires after 60 seconds. Simultaneous tabs, long stalls,
+  worker signals progress at intervals during transfer. After 60 seconds of
+  inactivity, callers stop waiting. The latest 128 pending capture tokens
+  retain track metadata so late complete replies can still be validated
+  and saved. Simultaneous tabs, long stalls,
   partial seeks or canceled preloads can require another request. The worker
   retains eligible chunks in memory until completion. Counted media sizes
   exclude storage engine overhead.

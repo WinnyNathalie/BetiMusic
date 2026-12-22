@@ -638,6 +638,21 @@ public partial class IslandWindow : Window
     {
         var track = _state.CurrentTrack;
         bool isLocked = _hasReceivedState && !_state.Unlocked;
+        var source = isLocked || track == null ? null : _state.PlaybackSource;
+        var brush = source switch
+        {
+            "Offline" => System.Windows.Media.Brushes.MediumAquamarine,
+            "Cached" => System.Windows.Media.Brushes.LightSkyBlue,
+            "Streaming" => System.Windows.Media.Brushes.SandyBrown,
+            _ => null
+        };
+        CompactSource.Visibility = ExpandedSource.Visibility =
+            brush == null ? Visibility.Collapsed : Visibility.Visible;
+        if (brush != null)
+        {
+            CompactSource.Foreground = ExpandedSource.Foreground = brush;
+            CompactSource.Text = ExpandedSource.Text = source;
+        }
         string? liveLyric = (_lyricsMode && _currentLineIdx >= 0 && _currentLineIdx < _lyricsLines.Count)
             ? _lyricsLines[_currentLineIdx].Text
             : null;

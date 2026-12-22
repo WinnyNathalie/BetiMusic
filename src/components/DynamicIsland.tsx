@@ -1,5 +1,8 @@
 "use client";
 
+import { PlaybackBadge } from "./PlaybackBadge";
+import type { PlaybackSource } from "@/lib/offlineCache";
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AmbientMode, DriveTrack } from "@/types/music";
 import type { IslandSizeScale, MiniPlayerPresetKey } from "@/types/bridge";
@@ -52,6 +55,7 @@ interface ParsedLine {
 const sessionLyricsCache = new Map<string, LyricsResponse>();
 
 interface DynamicIslandProps {
+  audioSource: PlaybackSource | null;
   currentTrack: DriveTrack | null;
   queue: DriveTrack[];
   isPlaying: boolean;
@@ -150,6 +154,7 @@ function QuoteBubbleIcon({ filled = false }: { filled?: boolean }) {
 }
 
 export function DynamicIsland({
+  audioSource,
   currentTrack,
   queue,
   isPlaying,
@@ -947,6 +952,7 @@ export function DynamicIsland({
                 )}
               </>
             )}
+            <PlaybackBadge source={audioSource} />
           </button>
 
           <div className="flex items-center gap-0.5 shrink-0">
@@ -1038,7 +1044,7 @@ export function DynamicIsland({
                             {title}
                           </p>
                           <p className="text-[11px] truncate text-[var(--island-muted)] mt-0.5">
-                            {artist}
+                            <PlaybackBadge source={audioSource} /> {artist}
                           </p>
                         </div>
                       </div>

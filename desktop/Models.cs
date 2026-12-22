@@ -68,6 +68,9 @@ public sealed class DesktopState
     [JsonPropertyName("offlineSupported")]
     public bool OfflineSupported { get; set; } = true;
 
+    [JsonPropertyName("playbackSource")]
+    public string? PlaybackSource { get; set; }
+
     [JsonPropertyName("isTrackOffline")]
     public bool IsTrackOffline { get; set; }
 

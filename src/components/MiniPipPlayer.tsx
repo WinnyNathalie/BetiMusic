@@ -1,5 +1,8 @@
 "use client";
 
+import { PlaybackBadge } from "./PlaybackBadge";
+import type { PlaybackSource } from "@/lib/offlineCache";
+
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { DriveTrack, PageThemeKey } from "@/types/music";
@@ -90,6 +93,7 @@ export async function openDocumentPipWindow(
 interface MiniPipPlayerProps {
   pipWindow: Window | null;
   theme: PageThemeKey;
+  audioSource: PlaybackSource | null;
   currentTrack: DriveTrack | null;
   isPlaying: boolean;
   isShuffle: boolean;
@@ -109,6 +113,7 @@ interface MiniPipPlayerProps {
 export function MiniPipPlayer({
   pipWindow,
   theme,
+  audioSource,
   currentTrack,
   isPlaying,
   isShuffle,
@@ -175,6 +180,7 @@ export function MiniPipPlayer({
             <span className="text-xs font-bold truncate text-[var(--island-text)]">
               {title}
             </span>
+            <PlaybackBadge source={audioSource} />
           </button>
 
           <div className="flex items-center gap-1 shrink-0">
@@ -219,7 +225,7 @@ export function MiniPipPlayer({
                 {title}
               </p>
               <p className="text-[11px] truncate text-[var(--island-muted)]">
-                {artist}
+                <PlaybackBadge source={audioSource} /> {artist}
               </p>
             </div>
             <button
