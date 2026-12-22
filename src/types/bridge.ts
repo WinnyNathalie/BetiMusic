@@ -17,6 +17,25 @@ export interface DesktopMonitorInfo {
   dpiScale: number;
 }
 
+// Older WPF builds use label/isPrimary/dpiPercent instead of the web fields.
+type MonitorPayload = Pick<DesktopMonitorInfo, "id" | "width" | "height"> &
+  Partial<DesktopMonitorInfo> & { label?: string; isPrimary?: boolean; dpiPercent?: number };
+
+export function normalizeDesktopMonitors(monitors: MonitorPayload[], targetId: string) {
+  const displays = monitors.map((m, i) => {
+    const scale = m.dpiScale ?? (m.dpiPercent ?? 100) / 100;
+    return {
+      id: m.id, width: m.width, height: m.height,
+      name: m.name || m.label || `Display ${i + 1}`,
+      primary: m.primary ?? m.isPrimary ?? false,
+      dpiScale: Number.isFinite(scale) && scale > 0 ? scale : 1,
+    };
+  });
+  const target = displays.find(m => m.id === targetId) ??
+    displays.find(m => m.primary) ?? displays[0];
+  return { monitors: displays, targetMonitorId: target?.id ?? "" };
+}
+
 export interface DesktopHotkeyStatus {
   action: string;
   label?: string;

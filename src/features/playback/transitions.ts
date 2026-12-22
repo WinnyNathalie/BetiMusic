@@ -1,3 +1,4 @@
+import { discardSource } from "@/lib/offlineCache";
 import type { DriveTrack } from "@/types/music";
 
 export type PlaybackLifecycleState =
@@ -26,6 +27,7 @@ export class GaplessPreloader {
   private audioEl: HTMLAudioElement | null = null;
   private prepared: PreparedTrackDeck | null = null;
   private prepSeq = 0;
+  private attempted: string | null = null;
 
   private ensureAudioEl(): HTMLAudioElement | null {
     if (typeof window === "undefined" || typeof Audio === "undefined") {
@@ -40,7 +42,7 @@ export class GaplessPreloader {
   }
 
   getPreparedTrackId(): string | null {
-    return this.prepared?.trackId ?? null;
+    return this.prepared?.trackId ?? this.attempted;
   }
 
   getPreloadedTrackId(): string | null {
@@ -58,19 +60,21 @@ export class GaplessPreloader {
     track: DriveTrack,
     resolveSrc: (track: DriveTrack) => Promise<string>
   ): Promise<void> {
-    if (this.prepared?.trackId === track.id) return;
+    if (this.getPreparedTrackId() === track.id) return;
 
-    const seq = ++this.prepSeq;
     this.clear();
+    this.attempted = track.id;
+    const seq = this.prepSeq;
 
     const el = this.ensureAudioEl();
     if (!el) return;
 
     try {
       const src = await resolveSrc(track);
+      if (!src) return;
       const isBlobUrl = src.startsWith("blob:");
       if (seq !== this.prepSeq) {
-        if (isBlobUrl) URL.revokeObjectURL(src);
+        discardSource(src);
         return;
       }
 
@@ -105,6 +109,7 @@ export class GaplessPreloader {
       return null;
     }
     const { src } = this.prepared;
+    this.attempted = null;
     this.prepared = null;
     if (this.audioEl) {
       this.audioEl.pause();
@@ -115,6 +120,7 @@ export class GaplessPreloader {
   }
 
   clear(): void {
+    this.attempted = null;
     this.prepSeq += 1;
     if (this.prepared?.isBlobUrl) {
       try {

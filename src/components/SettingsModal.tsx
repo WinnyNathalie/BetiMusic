@@ -16,6 +16,7 @@ import type {
 } from "@/types/bridge";
 import { PAGE_THEMES, type PageThemeKey } from "@/types/music";
 import { CheckIcon, DownloadIcon, LockIcon, SyncIcon } from "./Icons";
+import { StorageCacheSettings } from "./settings/StorageCacheSettings";
 import { DataBackupSection } from "./settings/DataBackupSection";
 import { ThemedSelect, type ThemedSelectOption } from "./ui/ThemedSelect";
 
@@ -24,7 +25,7 @@ export interface AudioOutputOption {
   label: string;
 }
 
-type SettingsTabKey = "appearance" | "island" | "playback" | "library";
+type SettingsTabKey = "storage" | "appearance" | "island" | "playback" | "library";
 
 interface SettingsModalProps {
   open: boolean;
@@ -342,6 +343,7 @@ export function SettingsModal({
     { key: "appearance", label: "Theme" },
     { key: "island", label: "Island" },
     { key: "playback", label: "Playback" },
+    { key: "storage", label: "Cache" },
     { key: "library", label: "Data", hasAlert: hasLibraryAlert },
   ];
 
@@ -398,7 +400,7 @@ export function SettingsModal({
           <div
             role="tablist"
             aria-label="Settings sections"
-            className="grid grid-cols-4 gap-1 rounded-2xl p-1 bg-black/15 border border-[var(--hairline)]"
+            className="grid grid-cols-3 sm:grid-cols-5 gap-1 rounded-2xl p-1 bg-black/15 border border-[var(--hairline)]"
           >
             {tabs.map((t, idx) => {
               const selected = activeTab === t.key;
@@ -1137,6 +1139,7 @@ export function SettingsModal({
           )}
 
           {/* ==================== TAB 4: DATA & SYNC ==================== */}
+          {activeTab === "storage" && <StorageCacheSettings />}
           {activeTab === "library" && (
             <div
               id="settings-panel-library"

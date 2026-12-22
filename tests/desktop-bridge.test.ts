@@ -1,11 +1,25 @@
 import { describe, expect, it } from "vitest";
 import {
   isAllowedDesktopCommand,
+  normalizeDesktopMonitors,
   isValidDesktopBridgeOrigin,
   sanitizeDesktopConfigPatch,
 } from "@/types/bridge";
 
 describe("Phase 4 Windows Desktop WebView2 Bridge Contract (FR-12..FR-16)", () => {
+  it("maps WPF monitor fields and uses the primary display for missing targets", () => {
+    const screens = [
+      { id: "right", width: 1536, height: 960, label: "Display 1", isPrimary: false, dpiPercent: 125 },
+      { id: "left", width: 1920, height: 1080, label: "Display 2", isPrimary: true, dpiPercent: 100 },
+    ];
+    const result = normalizeDesktopMonitors(screens, "");
+    expect(result.targetMonitorId).toBe("left");
+    expect(result.monitors[0]).toMatchObject({ name: "Display 1", primary: false, dpiScale: 1.25 });
+    expect(normalizeDesktopMonitors(screens, "removed").targetMonitorId).toBe("left");
+    expect(normalizeDesktopMonitors(result.monitors, "right").targetMonitorId).toBe("right");
+    expect(normalizeDesktopMonitors([], "removed").targetMonitorId).toBe("");
+  });
+
   it("validates allowed WebView2 origins and rejects untrusted third-party origins", () => {
     expect(
       isValidDesktopBridgeOrigin("https://beti-music.vercel.app/", "beti-music.vercel.app")

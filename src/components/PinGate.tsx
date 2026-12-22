@@ -24,10 +24,7 @@ export function PinGate({ pinLength, onUnlocked }: PinGateProps) {
       .then((res) => res.json())
       .then((data: { unlocked?: boolean; pinLength?: number; misconfigured?: boolean; error?: string }) => {
         if (!active) return;
-        if (data.unlocked) {
-          onUnlocked();
-          return;
-        }
+        // Only a successful PIN submission may clear an explicit local lock.
         if (typeof data.pinLength === "number" && data.pinLength >= 4) {
           setEffectiveLength(data.pinLength);
         }
@@ -39,7 +36,7 @@ export function PinGate({ pinLength, onUnlocked }: PinGateProps) {
     return () => {
       active = false;
     };
-  }, [onUnlocked]);
+  }, []);
 
   const submitPin = useCallback(
     async (candidate: string) => {

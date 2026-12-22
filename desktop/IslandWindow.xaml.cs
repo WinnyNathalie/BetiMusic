@@ -113,9 +113,13 @@ public partial class IslandWindow : Window
 
         IslandSettingsStore.Save(_settings);
         ApplyNativeWindowOptions();
-        ApplyLayout(_mode);
+        // Non-geometric settings must preserve a manually dragged position, even
+        // when the selected monitor differs from the current one.
+        if (patch.SizeScale != null || patch.MiniPreset != null)
+            ApplyLayout(_mode);
+        if (patch.MonitorMode != null || patch.TargetMonitorId != null)
+            RecalculateMonitorPlacement();
         UpdateCompactBarVisual();
-        RecalculateMonitorPlacement();
         RenderState();
         _sendCommand("syncTrayMenus", null);
     }

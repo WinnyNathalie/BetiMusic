@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import { coverFor } from "@/lib/offlineCache";
+import React, { useEffect, useRef, useState } from "react";
 
 interface TrackArtworkProps {
   trackId: string;
@@ -31,10 +32,33 @@ export function TrackArtwork({
 }: TrackArtworkProps) {
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const target = useRef<HTMLSpanElement>(null);
+  const [source, setSource] = useState("");
+  useEffect(() => {
+    let active = true;
+    let url = "";
+    const observer = new IntersectionObserver(records => {
+      if (!records.some(r => r.isIntersecting)) return;
+      observer.disconnect();
+      void coverFor(trackId).then(blob => {
+        if (!active) return;
+        url = blob ? URL.createObjectURL(blob) : "";
+        setLoaded(false);
+        setFailed(!blob);
+        setSource(url);
+      });
+    });
+    if (target.current) observer.observe(target.current);
+    return () => {
+      active = false;
+      observer.disconnect();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [trackId]);
   const monogram = getMonogram(artist, title);
 
   return (
-    <span
+    <span ref={target}
       className="relative w-9 h-9 rounded-lg shrink-0 overflow-hidden border border-white/15 shadow-sm flex items-center justify-center"
       style={{ background: swatch }}
       aria-hidden="true"
@@ -44,9 +68,9 @@ export function TrackArtwork({
           {monogram}
         </span>
       )}
-      {!failed && (
+      {source && !failed && (
         <img
-          src={`/api/cover/${encodeURIComponent(trackId)}`}
+          src={source}
           alt=""
           width={36}
           height={36}

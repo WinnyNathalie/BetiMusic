@@ -124,7 +124,9 @@ export function saveTheme(theme: PageThemeKey): void {
 
 export function loadVolume(): number {
   if (typeof window === "undefined") return 0.85;
-  const val = Number(localStorage.getItem(KEY_VOLUME));
+  const raw = localStorage.getItem(KEY_VOLUME);
+  if (!raw?.trim()) return 0.85;
+  const val = Number(raw);
   return Number.isFinite(val) && val >= 0 && val <= 1 ? val : 0.85;
 }
 

@@ -319,6 +319,12 @@ public partial class App : System.Windows.Application
     {
         if (_mainWindow == null || _islandWindow == null) return;
         var s = _islandWindow.CurrentSettings;
+        var monitors = MonitorService.GetMonitors();
+        // Report the same fallback as ResolveTargetScreen without overwriting
+        // the preferred device ID when an external display is disconnected.
+        var targetId = s.TargetMonitorId;
+        if (s.MonitorMode == "specific" && !monitors.Any(m => m.Id == targetId))
+            targetId = monitors.FirstOrDefault(m => m.IsPrimary)?.Id ?? monitors.FirstOrDefault()?.Id ?? "";
         _mainWindow.SendDesktopConfig(new
         {
             protocolVersion = 2,
@@ -329,10 +335,10 @@ public partial class App : System.Windows.Application
             autoHideFullscreen = s.AutoHideFullscreen,
             clickThrough = s.ClickThrough,
             monitorMode = s.MonitorMode,
-            targetMonitorId = s.TargetMonitorId,
+            targetMonitorId = targetId,
             hotkeysEnabled = s.HotkeysEnabled,
             startWithWindows = WindowsStartupHelper.IsEnabled(),
-            monitors = MonitorService.GetMonitors(),
+            monitors,
             hotkeys = _hotkeyService?.Statuses ?? Array.Empty<HotkeyStatusInfo>()
         });
     }

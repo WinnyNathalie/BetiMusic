@@ -40,7 +40,12 @@ export async function GET(
 
   const rangeHeader = request.headers.get("range");
   const upstreamHeaders: Record<string, string> = {};
-  if (rangeHeader && /^bytes=\d*-\d*(,\s*\d*-\d*)*$/i.test(rangeHeader.trim())) {
+  if (rangeHeader !== null) {
+    const range = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+    if (!range || (!range[1] && !Number(range[2])) ||
+        (range[1] && range[2] && Number(range[1]) > Number(range[2]))) {
+      return new Response(null, { status: 416, headers: { "Accept-Ranges": "bytes" } });
+    }
     upstreamHeaders.Range = rangeHeader.trim();
   }
 
@@ -102,7 +107,7 @@ export async function GET(
     const responseHeaders = new Headers();
     responseHeaders.set("Content-Type", upstreamType || "audio/mpeg");
     responseHeaders.set("Accept-Ranges", "bytes");
-    responseHeaders.set("Cache-Control", "private, max-age=3600");
+    responseHeaders.set("Cache-Control", "private, no-store");
     responseHeaders.set("X-Content-Type-Options", "nosniff");
 
     const contentLength = upstream.headers.get("content-length");

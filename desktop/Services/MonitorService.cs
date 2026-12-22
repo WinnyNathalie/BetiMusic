@@ -27,6 +27,17 @@ public sealed class MonitorDescriptor
 
     [JsonPropertyName("dpiPercent")]
     public int DpiPercent { get; set; } = 100;
+
+    // Protocol v2 web clients use a scale ratio. Retain the original fields
+    // for desktop clients still reading percentages.
+    [JsonPropertyName("name")]
+    public string Name => Label;
+
+    [JsonPropertyName("primary")]
+    public bool Primary => IsPrimary;
+
+    [JsonPropertyName("dpiScale")]
+    public double DpiScale => DpiPercent / 100.0;
 }
 
 /// <summary>

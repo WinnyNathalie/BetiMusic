@@ -8,15 +8,14 @@ import {
 import type { DownloadJob, DownloadJobStatus } from "@/data/schemas/v2";
 import {
   clearAllOfflineTracks,
+  saveTrackOffline,
   isOfflineCacheSupported,
   listOfflineTrackIds,
   removeTrackOffline,
 } from "@/lib/offlineCache";
-import { loadOfflineTracksMeta, saveOfflineTracksMeta } from "@/lib/storage";
+import { entries } from "@/lib/mediaStore";
 import type { DriveTrack } from "@/types/music";
 
-const OFFLINE_CACHE_NAME = "betimusic-offline-v1";
-const KEY_PREFIX = "/offline-audio/";
 const SOFT_LIMIT_LS_KEY = "betimusic_offline_limit_mb_v2";
 const AUTO_FAV_LS_KEY = "betimusic_auto_download_fav_v2";
 
@@ -54,77 +53,10 @@ export interface DownloadBackendAdapter {
   estimateBrowserStorage: () => Promise<{ usage: number; quota: number | null }>;
 }
 
-function getCacheUrl(trackId: string): string {
-  return `${window.location.origin}${KEY_PREFIX}${encodeURIComponent(trackId)}`;
-}
-
 const defaultBrowserAdapter: DownloadBackendAdapter = {
   isSupported: () => isOfflineCacheSupported(),
   listCachedIds: () => listOfflineTrackIds(),
-  async downloadTrackBytes(track, signal, onProgress) {
-    if (!isOfflineCacheSupported()) {
-      throw new Error("Offline storage is not supported on this browser.");
-    }
-    const res = await fetch(`/api/stream/${encodeURIComponent(track.id)}`, {
-      cache: "no-store",
-      signal,
-    });
-    if (!res.ok) {
-      throw new Error(`Download failed (HTTP ${res.status}).`);
-    }
-
-    const headerLen = Number(res.headers.get("content-length"));
-    const trackSize = track.size ?? 0;
-    const totalBytes: number | null =
-      Number.isFinite(headerLen) && headerLen > 0
-        ? headerLen
-        : trackSize > 0
-        ? trackSize
-        : null;
-
-    let blob: Blob;
-    if (res.body && typeof res.body.getReader === "function") {
-      const reader = res.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let received = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          chunks.push(value);
-          received += value.byteLength;
-          onProgress(received, totalBytes);
-        }
-      }
-      blob = new Blob(chunks as BlobPart[], {
-        type:
-          res.headers.get("content-type") || track.mimeType || "audio/mpeg",
-      });
-    } else {
-      blob = await res.blob();
-      onProgress(blob.size, totalBytes ?? blob.size);
-    }
-
-    if (signal.aborted) {
-      throw new DOMException("Download canceled", "AbortError");
-    }
-
-    const cache = await caches.open(OFFLINE_CACHE_NAME);
-    await cache.put(
-      getCacheUrl(track.id),
-      new Response(blob, {
-        status: 200,
-        headers: {
-          "Content-Type": blob.type || track.mimeType || "audio/mpeg",
-          "Content-Length": String(blob.size),
-        },
-      })
-    );
-
-    const existing = loadOfflineTracksMeta().filter((t) => t.id !== track.id);
-    saveOfflineTracksMeta([track, ...existing]);
-    return { bytes: blob.size };
-  },
+  downloadTrackBytes: saveTrackOffline,
   removeCachedTrack: (trackId) => removeTrackOffline(trackId),
   clearAllCachedTracks: () => clearAllOfflineTracks(),
   async estimateBrowserStorage() {
@@ -194,6 +126,7 @@ export class OfflineDownloadManager {
   private readonly adapter: DownloadBackendAdapter;
   private jobs = new Map<string, DownloadJob>(); // keyed by trackId
   private trackLookup = new Map<string, DriveTrack>();
+  private refreshing = new Map<string, DownloadJob>();
   private controllers = new Map<string, AbortController>();
   private listeners = new Set<DownloadListener>();
   private runningCount = 0;
@@ -260,9 +193,22 @@ export class OfflineDownloadManager {
 
     this.lastBrowserEstimate = estimate;
     const cachedSet = new Set(cachedIds);
+    const savedEntries = this.adapter === defaultBrowserAdapter
+      ? await entries().catch(() => []) : [];
+    const saved = new Map(savedEntries.filter(e => e.kind === "permanent").map(e => [e.trackId, e]));
     this.jobs.clear();
 
     for (const job of persistedJobs) {
+      // The physical copy survives a failed or interrupted refresh.
+      const physical = saved.get(job.trackId);
+      if (physical && !this.controllers.has(job.trackId)) {
+        if (job.status === "completed" && job.sourceVersion === physical.version &&
+            job.bytesDownloaded === physical.size) {
+          this.jobs.set(job.trackId, job);
+        }
+        // Rebuild mismatches from the media index in the legacy pass below.
+        continue;
+      }
       if (job.status === "completed") {
         if (cachedSet.has(job.trackId)) {
           this.jobs.set(job.trackId, job);
@@ -290,14 +236,15 @@ export class OfflineDownloadManager {
     for (const trackId of cachedIds) {
       if (!this.jobs.has(trackId)) {
         const matched = this.trackLookup.get(trackId);
+        const physical = saved.get(trackId);
         const now = new Date().toISOString();
         const legacyJob: DownloadJob = {
           id: `dl_${trackId}`,
           trackId,
-          sourceVersion: matched ? getSourceVersion(matched) : "legacy",
+          sourceVersion: physical?.version ?? (matched ? getSourceVersion(matched) : "legacy"),
           status: "completed",
-          bytesDownloaded: matched?.size || 0,
-          bytesTotal: matched?.size || null,
+          bytesDownloaded: physical?.size || matched?.size || 0,
+          bytesTotal: physical?.size || matched?.size || null,
           pinned: true,
           createdAt: now,
           updatedAt: now,
@@ -396,7 +343,9 @@ export class OfflineDownloadManager {
 
       const trackSize = track.size ?? 0;
       const estTrackBytes = trackSize > 0 ? trackSize : 4 * 1024 * 1024;
-      if (projectedBytes + estTrackBytes > softLimitBytes) {
+      const replaced = existing?.status === "completed" ? existing.bytesDownloaded : 0;
+      if (projectedBytes - replaced + estTrackBytes > softLimitBytes) {
+        if (existing?.status === "completed") { quotaBlocked += 1; continue; }
         const failedQuota: DownloadJob = {
           id: `dl_${track.id}`,
           trackId: track.id,
@@ -415,7 +364,8 @@ export class OfflineDownloadManager {
         continue;
       }
 
-      projectedBytes += estTrackBytes;
+      projectedBytes += estTrackBytes - replaced;
+      if (existing?.status === "completed") this.refreshing.set(track.id, existing);
       const now = new Date().toISOString();
       const job: DownloadJob = {
         id: `dl_${track.id}`,
@@ -456,8 +406,10 @@ export class OfflineDownloadManager {
         error: undefined,
         updatedAt: new Date().toISOString(),
       };
-      this.jobs.set(trackId, canceled);
-      void this.persistJob(canceled);
+      const retained = this.refreshing.get(trackId) || canceled;
+      if (!controller) this.refreshing.delete(trackId);
+      this.jobs.set(trackId, retained);
+      void this.persistJob(retained);
       this.emit();
     }
   }
@@ -466,9 +418,11 @@ export class OfflineDownloadManager {
     const track = this.trackLookup.get(trackId);
     if (!track) return;
     const existing = this.jobs.get(trackId);
-    if (existing && existing.status === "completed") return;
+    if (existing?.status === "queued" || existing?.status === "downloading" ||
+        (existing?.status === "completed" && existing.sourceVersion === getSourceVersion(track))) return;
 
     const now = new Date().toISOString();
+    if (existing?.status === "completed") this.refreshing.set(trackId, existing);
     const job: DownloadJob = {
       id: `dl_${trackId}`,
       trackId,
@@ -488,6 +442,7 @@ export class OfflineDownloadManager {
   }
 
   async removeLocalTrack(trackId: string): Promise<void> {
+    this.refreshing.delete(trackId);
     this.cancelTrack(trackId);
     await this.adapter.removeCachedTrack(trackId);
     const existing = this.jobs.get(trackId);
@@ -504,6 +459,7 @@ export class OfflineDownloadManager {
       controller.abort();
       this.controllers.delete(trackId);
     }
+    this.refreshing.clear();
     await this.adapter.clearAllCachedTracks();
     for (const job of this.jobs.values()) {
       await this.deletePersistedJob(job.id);
@@ -584,6 +540,7 @@ export class OfflineDownloadManager {
         error: undefined,
         updatedAt: new Date().toISOString(),
       };
+      this.refreshing.delete(job.trackId);
       this.jobs.set(job.trackId, completed);
       await this.persistJob(completed);
       this.lastBrowserEstimate = await this.adapter.estimateBrowserStorage();
@@ -605,8 +562,10 @@ export class OfflineDownloadManager {
             : "Download failed.",
           updatedAt: new Date().toISOString(),
         };
-        this.jobs.set(job.trackId, updated);
-        await this.persistJob(updated);
+        const retained = this.refreshing.get(job.trackId) || updated;
+        this.refreshing.delete(job.trackId);
+        this.jobs.set(job.trackId, retained);
+        await this.persistJob(retained);
       }
     } finally {
       this.controllers.delete(job.trackId);

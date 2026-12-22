@@ -270,7 +270,7 @@ export function DesktopSettingsModal({
                   options={config.monitors.map((mon) => ({
                     value: mon.id,
                     label: `${mon.name}${mon.primary ? " (Primary)" : ""}`,
-                    subtitle: `${mon.width}x{mon.height} · ${Math.round(
+                    subtitle: `${mon.width}x${mon.height} · ${Math.round(
                       mon.dpiScale * 100
                     )}% scale`,
                   }))}

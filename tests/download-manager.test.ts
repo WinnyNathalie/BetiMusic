@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   OfflineDownloadManager,
   type DownloadBackendAdapter,
@@ -19,6 +19,40 @@ function makeTrack(id: string, size = 1024 * 1024, modifiedTime = "2026-12-19T00
 }
 
 describe("FR-25 Offline Download Manager", () => {
+  it("keeps the saved revision available after a failed refresh, then replaces it on success", async () => {
+    let attempts = 0;
+    const adapter: DownloadBackendAdapter = {
+      isSupported: () => true,
+      listCachedIds: async () => ["saved"],
+      async downloadTrackBytes(t) {
+        if (++attempts === 1) throw new Error("Interrupted");
+        return { bytes: t.size! };
+      },
+      removeCachedTrack: async () => {},
+      clearAllCachedTracks: async () => {},
+      estimateBrowserStorage: async () => ({ usage: 10, quota: 10000 }),
+    };
+    const mgr = new OfflineDownloadManager({ adapter });
+    await mgr.initialize([makeTrack("saved", 10, "old")]);
+    mgr.setTrackCatalog([makeTrack("saved", 20, "new")]);
+    const refresh = () => new Promise<void>(resolve => {
+      mgr.retryTrack("saved");
+      const stop = mgr.subscribe(snapshot => {
+        if (!snapshot.activeCount && !snapshot.queuedCount) {
+          queueMicrotask(() => { stop(); resolve(); });
+        }
+      });
+    });
+    await refresh();
+    expect(mgr.getSnapshot().completedTrackIds).toContain("saved");
+    expect(mgr.getSnapshot().staleTrackIds).toContain("saved");
+    expect(mgr.getSnapshot().storage.offlineAudioBytes).toBe(10);
+    await refresh();
+    expect(mgr.getSnapshot().staleTrackIds).toEqual([]);
+    expect(mgr.getSnapshot().storage.offlineAudioBytes).toBe(20);
+    expect(attempts).toBe(2);
+  });
+
   it("enforces bounded concurrency=2, deduplicates, and marks completed tracks", async () => {
     const cached = new Set<string>();
     let activeNow = 0;
@@ -58,7 +92,10 @@ describe("FR-25 Offline Download Manager", () => {
     const resDup = mgr.enqueueTracks([tracks[0]]);
     expect(resDup.skipped).toBe(1);
 
-    await new Promise((r) => setTimeout(r, 120));
+    await vi.waitFor(() => {
+      const { activeCount, queuedCount } = mgr.getSnapshot();
+      expect(activeCount + queuedCount).toBe(0);
+    }, { timeout: 3000 });
 
     const snap = mgr.getSnapshot();
     expect(maxConcurrent).toBeLessThanOrEqual(2);
@@ -98,7 +135,10 @@ describe("FR-25 Offline Download Manager", () => {
     mgr.enqueueTracks(tracks);
     mgr.cancelTrack("cancelme");
 
-    await new Promise((r) => setTimeout(r, 80));
+    await vi.waitFor(() => {
+      const { activeCount, queuedCount } = mgr.getSnapshot();
+      expect(activeCount + queuedCount).toBe(0);
+    }, { timeout: 3000 });
 
     const snap = mgr.getSnapshot();
     expect(snap.completedTrackIds).toHaveLength(0);

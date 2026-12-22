@@ -1,91 +1,180 @@
 import type { DriveTrack } from "@/types/music";
-import { loadOfflineTracksMeta, saveOfflineTracksMeta } from "./storage";
+import { loadOfflineTracksMeta } from "./storage";
+import { extractId3Cover } from "./id3";
+import { audioType, completeLength, count, MiB, preferences } from "./mediaPolicy";
+import { invalidateTemporary, entries, latest, local, removeSaved, revision, storeMedia } from "./mediaStore";
 
-const OFFLINE_CACHE_NAME = "betimusic-offline-v1";
-const KEY_PREFIX = "/offline-audio/";
-
-export function isOfflineCacheSupported(): boolean {
+export function isOfflineCacheSupported() {
   return typeof window !== "undefined" && "caches" in window;
 }
+export async function listOfflineTrackIds() {
+  try { return (await entries()).filter(e => e.kind === "permanent").map(e => e.trackId); }
+  catch { return loadOfflineTracksMeta().map(t => t.id); }
+}
+export const removeTrackOffline = (id: string) => removeSaved(id);
+export const clearAllOfflineTracks = () => removeSaved();
+const identity = (t: DriveTrack) => t.id + ":" + revision(t);
+const stream = (t: DriveTrack) => "/api/stream/" + encodeURIComponent(t.id);
+const jobs = new Map<string, Promise<Blob>>();
+type Flight = { track: DriveTrack; token: string; result: Promise<Blob | null>;
+  finish: (b: Blob | null) => void; timer: number };
+const flights = new Map<string, Flight>();
+const artwork = new Map<string, Promise<Blob | null>>();
+const missing = new Map<string, number>();
 
-function getCacheUrl(trackId: string): string {
-  return `${window.location.origin}${KEY_PREFIX}${encodeURIComponent(trackId)}`;
+async function embedded(t: DriveTrack, blob: Blob) {
+  if (missing.has(identity(t)) && missing.get(identity(t))! > Date.now()) return;
+  if (await local(t, true)) return;
+  const image = extractId3Cover(new Uint8Array(await blob.slice(0, 1024 * 1024).arrayBuffer()));
+  if (!image) { missing.set(identity(t), Date.now() + 300000); return; }
+  const data = new Blob([new Uint8Array(image.data)], { type: image.mimeType });
+  if (await storeMedia(t, data, "cover")) {
+    window.dispatchEvent(new CustomEvent("beti-art", { detail: t.id }));
+  }
 }
 
-export async function listOfflineTrackIds(): Promise<string[]> {
-  if (!isOfflineCacheSupported()) return [];
-  try {
-    const cache = await caches.open(OFFLINE_CACHE_NAME);
-    const keys = await cache.keys();
-    const ids: string[] = [];
-    for (const req of keys) {
-      const url = new URL(req.url);
-      if (url.pathname.startsWith(KEY_PREFIX)) {
-        ids.push(decodeURIComponent(url.pathname.slice(KEY_PREFIX.length)));
-      }
+export function coverFor(id: string, network = true) {
+  const t = latest({ id } as DriveTrack);
+  const key = identity(t);
+  const pending = artwork.get(key);
+  if (pending) return pending;
+  const job = (async () => {
+    const hit = await local(t, true);
+    if (hit) return hit.blob;
+    if (!network || ["Offline Only", "Data Saver"].includes(preferences().mode) ||
+        (missing.get(key) || 0) > Date.now()) return null;
+    const res = await fetch("/api/cover/" + encodeURIComponent(id) + "?v=" + encodeURIComponent(revision(t)), {cache:"no-store"});
+    if (res.status !== 200 || Number(res.headers.get("content-length")) > MiB) {
+      if (res.status === 404) missing.set(key, Date.now() + 300000);
+      return null;
     }
-    return ids;
-  } catch {
-    return [];
+    const blob = await res.blob();
+    count({ cover: blob.size });
+    if (!/^image\/(jpeg|jpg|png|webp)$/i.test(blob.type) || blob.size > MiB) return null;
+    await storeMedia(t, blob, "cover").catch(() => count({ failures: 1 }));
+    return blob;
+  })().catch(() => null).finally(() => artwork.delete(key));
+  artwork.set(key, job);
+  return job;
+}
+
+export function discardSource(src: string) {
+  if (!src) return;
+  if (src.startsWith("blob:")) { URL.revokeObjectURL(src); return; }
+  const token = new URL(src, location.origin).searchParams.get("beti");
+  for (const [key, flight] of flights) {
+    if (flight.token !== token) continue;
+    clearTimeout(flight.timer);
+    flights.delete(key);
+    flight.finish(null);
   }
 }
 
-export async function saveTrackOffline(track: DriveTrack): Promise<void> {
-  if (!isOfflineCacheSupported()) {
-    throw new Error("Offline storage is not supported on this browser.");
-  }
+function observe(t: DriveTrack) {
+  const key = identity(t);
+  const token = crypto.randomUUID();
+  let finish!: Flight["finish"];
+  const result = new Promise<Blob | null>(resolve => { finish = resolve; });
+  const timer = window.setTimeout(() => {
+    if (flights.get(key)?.token === token) flights.delete(key);
+    finish(null);
+  }, 60000);
+  flights.set(key, { track: t, result, finish, token, timer });
+  const capture = preferences().automatic && (!t.size || t.size <= 50 * MiB);
+  return stream(t) + "?beti=" + token + "&size=" + (t.size || 0) + (capture ? "&capture=1" : "");
+}
 
-  const res = await fetch(`/api/stream/${encodeURIComponent(track.id)}`, {
-    cache: "no-store",
+if (typeof window !== "undefined" && navigator.serviceWorker) {
+  navigator.serviceWorker.addEventListener("message", async event => {
+    const msg = event.data;
+    if (msg?.type !== "beti-media") return;
+    count({ audio: msg.bytes });
+    const flight = [...flights.values()].find(f => f.token === msg.token);
+    if (!flight) return;
+    const { track, timer, finish } = flight;
+    const blob = msg.blob as Blob | null;
+    clearTimeout(timer);
+    const valid = msg.full && blob && audioType.test(blob.type) && (!track.size || track.size === blob.size);
+    if (valid && preferences().automatic) {
+      try {
+        if (!await storeMedia(track, blob, "temporary")) count({ failures: 1 });
+        void embedded(track, blob).catch(() => {});
+      } catch { count({ failures: 1 }); }
+    }
+    if (flights.get(identity(track)) === flight) flights.delete(identity(track));
+    finish(valid ? blob : null);
   });
-  if (!res.ok) {
-    throw new Error(`Could not download audio (${res.status}).`);
-  }
-
-  const blob = await res.blob();
-  const cache = await caches.open(OFFLINE_CACHE_NAME);
-  await cache.put(
-    getCacheUrl(track.id),
-    new Response(blob, {
-      status: 200,
-      headers: {
-        "Content-Type": blob.type || track.mimeType || "audio/mpeg",
-        "Content-Length": String(blob.size),
-      },
-    })
-  );
-
-  const existing = loadOfflineTracksMeta().filter((t) => t.id !== track.id);
-  saveOfflineTracksMeta([track, ...existing]);
 }
 
-export async function removeTrackOffline(trackId: string): Promise<void> {
-  if (isOfflineCacheSupported()) {
-    const cache = await caches.open(OFFLINE_CACHE_NAME);
-    await cache.delete(getCacheUrl(trackId));
+type Progress = (received: number, expected: number | null) => void;
+export async function saveTrackOffline(input: DriveTrack, signal: AbortSignal, progress: Progress) {
+  const t = latest(input);
+  const key = identity(t);
+  let job = jobs.get(key);
+  if (!job) {
+    job = (async () => {
+      const hit = await local(t);
+      let blob = hit?.blob || await flights.get(key)?.result;
+      signal.throwIfAborted();
+      if (!blob) {
+        if (preferences().mode === "Offline Only") throw new Error("Unavailable in Offline Only mode");
+        const res = await fetch(stream(t), { cache: "no-store", signal });
+        const size = completeLength(res.status, res.headers, t.size);
+        const type = res.headers.get("content-type") || "";
+        if (!size || !audioType.test(type) || !res.body) {
+          await res.body?.cancel();
+          throw new Error("Invalid or partial audio response");
+        }
+        let received = 0;
+        const meter = new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, controller) {
+            received += chunk.byteLength;
+            if (received > size) throw new Error("Unexpected audio length");
+            progress(received, size);
+            controller.enqueue(chunk);
+          }
+        });
+        try {
+          blob = await new Response(res.body.pipeThrough(meter), {headers: {"Content-Type": type}}).blob();
+        } finally { count({ audio: received }); }
+        if (blob.size !== size) throw new Error("Incomplete audio");
+      }
+      signal.throwIfAborted();
+      if (!await storeMedia(t, blob, "permanent", signal)) throw new Error("Check available storage or refresh the library");
+      progress(blob.size, blob.size);
+      void embedded(t, blob).catch(() => {});
+      return blob;
+    })().finally(() => jobs.delete(key));
+    jobs.set(key, job);
   }
-  const next = loadOfflineTracksMeta().filter((t) => t.id !== trackId);
-  saveOfflineTracksMeta(next);
+  return { bytes: (await job).size };
 }
 
-export async function clearAllOfflineTracks(): Promise<void> {
-  if (isOfflineCacheSupported()) {
-    await caches.delete(OFFLINE_CACHE_NAME);
+export async function sourceFor(input: DriveTrack, purpose: "play" | "preload" | "analysis" | "resume" | "recovery" = "play") {
+  const t = latest(input);
+  const key = identity(t);
+  const mode = preferences().mode;
+  const offline = mode === "Offline Only" || !navigator.onLine;
+  if (purpose === "recovery") await invalidateTemporary(t.id).catch(() => {});
+  const hit = purpose === "recovery" ? null : await local(t, false, offline);
+  if (hit) {
+    if (purpose === "play" && !hit.entry.mime.startsWith("video/")) {
+      void embedded(t, hit.blob).catch(() => {});
+    }
+    if (purpose === "play") count({ [hit.entry.kind]: 1, avoided: hit.blob.size });
+    return URL.createObjectURL(hit.blob);
   }
-  saveOfflineTracksMeta([]);
-}
-
-export async function getOfflineTrackBlobUrl(
-  trackId: string
-): Promise<string | null> {
-  if (!isOfflineCacheSupported()) return null;
-  try {
-    const cache = await caches.open(OFFLINE_CACHE_NAME);
-    const matched = await cache.match(getCacheUrl(trackId));
-    if (!matched) return null;
-    const blob = await matched.blob();
-    return URL.createObjectURL(blob);
-  } catch {
-    return null;
+  if (offline || preferences().mode === "Offline Only") return "";
+  if (purpose === "preload" && (mode !== "Normal" || !preferences().automatic || !t.size || t.size > 50 * MiB)) return "";
+  if (purpose === "resume") return "";
+  if (purpose === "play") count({ misses: 1 });
+  const pending = jobs.get(key) || flights.get(key)?.result;
+  if (pending) {
+    const blob = await pending.catch(() => null);
+    if (blob) return URL.createObjectURL(blob);
   }
+  if (preferences().mode === "Offline Only") return "";
+  if (purpose === "analysis") return stream(t);
+  if (navigator.serviceWorker?.controller && typeof crypto.randomUUID === "function") return observe(t);
+  return purpose === "preload" ? "" : stream(t);
 }
